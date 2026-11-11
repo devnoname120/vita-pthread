@@ -40,6 +40,7 @@ enum {
     PTE_MUTEX_MAGIC = 0x4d555458U,
     PTE_COND_ATTR_MAGIC = 0x43415454U,
     PTE_COND_MAGIC = 0x434f4e44U,
+    PTE_SEM_MAGIC = 0x53454d41U,
     PTE_PARK_WAKE = 0x00000001U,
     PTE_PARK_CANCEL = 0x00000002U
 };
@@ -102,6 +103,16 @@ struct pte_cond {
     size_t waiter_count;
     struct pte_mutex *bound_mutex;
     enum pte_os_clock clock_id;
+};
+
+struct pte_sem {
+    uint32_t magic;
+    atomic_uint references;
+    atomic_int removed;
+    pte_os_uid_t queue_mutex;
+    struct pte_wait_queue waiters;
+    size_t queued_count;
+    unsigned int value;
 };
 
 struct pte_thread {

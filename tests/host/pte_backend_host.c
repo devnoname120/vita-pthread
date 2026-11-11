@@ -77,6 +77,7 @@ static pthread_cond_t host_event_wait_hook_condition = PTHREAD_COND_INITIALIZER;
 static struct host_object *host_objects;
 static atomic_int_least32_t host_next_uid = 1;
 static atomic_int host_fail_thread_start;
+static atomic_int host_fail_event_set;
 static int host_event_wait_hook_armed;
 static int host_event_wait_hook_paused;
 static int host_event_wait_hook_released;
@@ -731,9 +732,13 @@ int pte_os_event_set(pte_os_uid_t event_id, uint32_t bits)
 {
     struct host_event *event = (struct host_event *)host_find_object(
         event_id, HOST_OBJECT_EVENT);
+    int injected_error = atomic_exchange_explicit(&host_fail_event_set, 0,
+                                                  memory_order_acq_rel);
 
     if (event == NULL)
         return PTE_OS_ERROR_NOT_FOUND;
+    if (injected_error != 0)
+        return injected_error;
     pthread_mutex_lock(&event->lock);
     event->pattern |= bits;
     pthread_cond_broadcast(&event->condition);
@@ -1037,6 +1042,11 @@ int pte_os_yield(void)
 void pte_host_fail_next_thread_start(int error)
 {
     atomic_store_explicit(&host_fail_thread_start, error, memory_order_release);
+}
+
+void pte_host_fail_next_event_set(int error)
+{
+    atomic_store_explicit(&host_fail_event_set, error, memory_order_release);
 }
 
 size_t pte_host_object_count(void)

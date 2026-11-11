@@ -9,6 +9,8 @@ int test_cancel_suite(void);
 int test_cond_suite(void);
 int test_mutex_suite(void);
 int test_registry_suite(void);
+int test_sem_race_stress(void);
+int test_sem_suite(void);
 int test_thread_suite(void);
 int test_time_suite(void);
 
@@ -25,6 +27,7 @@ static const struct test_suite test_suites[] = {
     {"cancel", test_cancel_suite},
     {"mutex", test_mutex_suite},
     {"cond", test_cond_suite},
+    {"sem", test_sem_suite},
     {"time", test_time_suite},
 };
 
@@ -49,6 +52,8 @@ int main(int argc, char **argv)
     if (argc == 1)
         return run_all_suites();
     if (argc == 2) {
+        if (strcmp(argv[1], "sem-race") == 0)
+            return test_sem_race_stress();
         for (index = 0; index < sizeof(test_suites) / sizeof(test_suites[0]);
              ++index) {
             if (strcmp(argv[1], test_suites[index].name) == 0)

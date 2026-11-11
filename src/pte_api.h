@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
 #include <time.h>
 
 #if defined(PTE_HOST_TEST)
@@ -56,7 +57,8 @@ enum {
     PTE_PTHREAD_PRIORITY_MIN = 128,
     PTE_PTHREAD_PRIORITY_MAX = 191,
     PTE_PTHREAD_PRIORITY_DEFAULT = 160,
-    PTE_PTHREAD_STACK_MIN = 32 * 1024
+    PTE_PTHREAD_STACK_MIN = 32 * 1024,
+    PTE_SEM_VALUE_MAX = 32767
 };
 
 #define PTE_PTHREAD_CANCELED ((void *)(intptr_t)-1)
@@ -173,6 +175,20 @@ int PTE_API(pthread_cond_timedwait)(pte_pthread_cond_t *cond,
                                     const struct timespec *absolute);
 int PTE_API(pthread_cond_signal)(pte_pthread_cond_t *cond);
 int PTE_API(pthread_cond_broadcast)(pte_pthread_cond_t *cond);
+
+int PTE_API(sem_init)(pte_sem_t *sem, int pshared, unsigned int value);
+int PTE_API(sem_destroy)(pte_sem_t *sem);
+int PTE_API(sem_trywait)(pte_sem_t *sem);
+int PTE_API(sem_wait)(pte_sem_t *sem);
+int PTE_API(sem_timedwait)(pte_sem_t *sem,
+                           const struct timespec *absolute);
+int PTE_API(sem_post)(pte_sem_t *sem);
+int PTE_API(sem_post_multiple)(pte_sem_t *sem, int count);
+int PTE_API(sem_open)(const char *name, int oflag, mode_t mode,
+                      unsigned int value);
+int PTE_API(sem_close)(pte_sem_t *sem);
+int PTE_API(sem_unlink)(const char *name);
+int PTE_API(sem_getvalue)(pte_sem_t *sem, int *value);
 
 pte_pthread_t PTE_API(pthread_self)(void);
 
