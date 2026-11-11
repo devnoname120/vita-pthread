@@ -13,10 +13,13 @@ if(PTE_BUILD_TESTS)
     enable_testing()
 
     add_executable(vita-pthread-tests
+        src/pte_error.c
+        src/pte_time.c
         tests/host/pte_backend_host.c
         tests/host/test_backend.c
         tests/host/test_foundation.c
         tests/host/test_main.c
+        tests/host/test_time.c
     )
     target_include_directories(vita-pthread-tests PRIVATE src tests/host)
     target_compile_features(vita-pthread-tests PRIVATE c_std_11)
