@@ -24,6 +24,7 @@ if(PTE_BUILD_TESTS)
         src/pte_registry.c
         src/pte_runtime.c
         src/pte_rwlock.c
+        src/pte_sched.c
         src/pte_sem.c
         src/pte_spin.c
         src/pte_thread.c
@@ -40,6 +41,7 @@ if(PTE_BUILD_TESTS)
         tests/host/test_once.c
         tests/host/test_registry.c
         tests/host/test_rwlock.c
+        tests/host/test_sched.c
         tests/host/test_sem.c
         tests/host/test_thread.c
         tests/host/test_time.c

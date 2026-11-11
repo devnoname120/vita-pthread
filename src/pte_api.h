@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <signal.h>
 #include <sys/types.h>
 #include <time.h>
 
@@ -27,6 +28,7 @@ typedef struct pte_key *pte_pthread_key_t;
 typedef struct pte_sem *pte_sem_t;
 typedef struct pte_cleanup pte_cleanup_t;
 typedef void (*pte_cleanup_callback_t)(void *);
+typedef int pte_cpu_set_t;
 
 typedef struct pte_pthread_once {
     int state;
@@ -142,6 +144,26 @@ int PTE_API(pthread_setcanceltype)(int type, int *old_type);
 void PTE_API(pthread_testcancel)(void);
 int PTE_API(pthread_once)(pte_pthread_once_t *once_control,
                           void (*init_routine)(void));
+int PTE_API(pthread_setschedparam)(
+    pte_pthread_t thread, int policy,
+    const struct pte_sched_param *param);
+int PTE_API(pthread_getschedparam)(pte_pthread_t thread, int *policy,
+                                   struct pte_sched_param *param);
+int PTE_API(pthread_setaffinity_np)(pte_pthread_t thread,
+                                    size_t cpusetsize,
+                                    const pte_cpu_set_t *cpuset);
+int PTE_API(pthread_getaffinity_np)(pte_pthread_t thread,
+                                    size_t cpusetsize,
+                                    pte_cpu_set_t *cpuset);
+int PTE_API(pthread_setconcurrency)(int level);
+int PTE_API(pthread_getconcurrency)(void);
+int PTE_API(pthread_delay_np)(const struct timespec *interval);
+int PTE_API(pthread_num_processors_np)(void);
+int PTE_API(pthread_kill)(pte_pthread_t thread, int signal_number);
+int PTE_API(pthread_sigmask)(int how, const sigset_t *set,
+                             sigset_t *old_set);
+int PTE_API(pthread_atfork)(void (*prepare)(void), void (*parent)(void),
+                            void (*child)(void));
 int PTE_API(pthread_key_create)(pte_pthread_key_t *key,
                                 void (*destructor)(void *));
 int PTE_API(pthread_key_delete)(pte_pthread_key_t key);
@@ -251,5 +273,11 @@ int PTE_API(sem_unlink)(const char *name);
 int PTE_API(sem_getvalue)(pte_sem_t *sem, int *value);
 
 pte_pthread_t PTE_API(pthread_self)(void);
+
+int PTE_API(sched_yield)(void);
+int PTE_API(sched_get_priority_min)(int policy);
+int PTE_API(sched_get_priority_max)(int policy);
+int PTE_API(sched_setscheduler)(pid_t pid, int policy);
+int PTE_API(sched_getscheduler)(pid_t pid);
 
 #endif
