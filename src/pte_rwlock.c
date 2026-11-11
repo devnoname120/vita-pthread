@@ -353,19 +353,22 @@ static int pte_rwlock_lock_common(pte_pthread_rwlock_t *rwlock_handle,
         error = pte_rwlock_record_lock(rwlock, current, write,
                                        try_only, NULL);
     } else {
-        for (;;) {
-            uint64_t remaining;
-            uint32_t timeout;
+        error = pte_rwlock_record_lock(rwlock, current, write, 1, NULL);
+        if (error == EBUSY) {
+            for (;;) {
+                uint64_t remaining;
+                uint32_t timeout;
 
-            error = pte_deadline_remaining(PTE_OS_CLOCK_REALTIME,
-                                           absolute, &remaining);
-            if (error != 0)
-                break;
-            timeout = pte_wait_chunk(remaining);
-            error = pte_rwlock_record_lock(rwlock, current, write,
-                                           0, &timeout);
-            if (error != ETIMEDOUT)
-                break;
+                error = pte_deadline_remaining(PTE_OS_CLOCK_REALTIME,
+                                               absolute, &remaining);
+                if (error != 0)
+                    break;
+                timeout = pte_wait_chunk(remaining);
+                error = pte_rwlock_record_lock(rwlock, current, write,
+                                               0, &timeout);
+                if (error != ETIMEDOUT)
+                    break;
+            }
         }
     }
     pte_rwlock_release(rwlock);

@@ -281,6 +281,38 @@ static int barrier_destroy_busy_and_cancellation_ignored(void)
     return 0;
 }
 
+static int barrier_reinitialization_is_busy_and_preserves_waiters(void)
+{
+    pte_pthread_barrier_t barrier = NULL;
+    pte_pthread_barrier_t original;
+    struct barrier_wait_probe probe;
+    pte_pthread_t thread;
+    int result;
+
+    PTE_EXPECT_EQ(PTE_API(pthread_barrier_init)(&barrier, NULL, 2U), 0);
+    original = barrier;
+    probe.barrier = &barrier;
+    atomic_init(&probe.ready, 0);
+    atomic_init(&probe.passed, 0);
+    atomic_init(&probe.after_cancel, 0);
+    probe.test_cancel_after_wait = 0;
+    probe.result = EINVAL;
+    PTE_EXPECT_EQ(PTE_API(pthread_create)(
+                      &thread, NULL, barrier_wait_worker, &probe),
+                  0);
+    PTE_EXPECT_EQ(wait_for_barrier_count(&barrier, 1U), 0);
+    PTE_EXPECT_EQ(PTE_API(pthread_barrier_init)(&barrier, NULL, 2U), EBUSY);
+    PTE_EXPECT_TRUE(barrier == original);
+    result = PTE_API(pthread_barrier_wait)(&barrier);
+    PTE_EXPECT_TRUE(result == 0 ||
+                    result == PTE_PTHREAD_BARRIER_SERIAL_THREAD);
+    PTE_EXPECT_EQ(PTE_API(pthread_join)(thread, NULL), 0);
+    PTE_EXPECT_TRUE(probe.result == 0 ||
+                    probe.result == PTE_PTHREAD_BARRIER_SERIAL_THREAD);
+    PTE_EXPECT_EQ(PTE_API(pthread_barrier_destroy)(&barrier), 0);
+    return 0;
+}
+
 static int barrier_retries_transient_wake_failure(void)
 {
     pte_pthread_barrier_t barrier = NULL;
@@ -322,6 +354,9 @@ int test_barrier_suite(void)
     if (result != 0)
         return result;
     result = barrier_retries_transient_wake_failure();
+    if (result != 0)
+        return result;
+    result = barrier_reinitialization_is_busy_and_preserves_waiters();
     if (result != 0)
         return result;
     return barrier_destroy_busy_and_cancellation_ignored();

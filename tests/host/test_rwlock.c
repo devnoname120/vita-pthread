@@ -394,6 +394,7 @@ static int rwlock_timed_and_ownership_errors(void)
     atomic_int peak_readers;
     atomic_int violations;
     struct timespec invalid = {0, 1000000000L};
+    struct timespec expired;
 
     atomic_init(&readers, 0);
     atomic_init(&writers, 0);
@@ -442,6 +443,16 @@ static int rwlock_timed_and_ownership_errors(void)
                   0);
     PTE_EXPECT_EQ(PTE_API(pthread_join)(thread, NULL), 0);
     PTE_EXPECT_EQ(probe.result, ETIMEDOUT);
+    PTE_EXPECT_EQ(PTE_API(pthread_rwlock_unlock)(&rwlock), 0);
+
+    expired = realtime_after_us(-INT64_C(1000));
+    PTE_EXPECT_EQ(PTE_API(pthread_rwlock_timedrdlock)(
+                      &rwlock, &expired),
+                  0);
+    PTE_EXPECT_EQ(PTE_API(pthread_rwlock_unlock)(&rwlock), 0);
+    PTE_EXPECT_EQ(PTE_API(pthread_rwlock_timedwrlock)(
+                      &rwlock, &expired),
+                  0);
     PTE_EXPECT_EQ(PTE_API(pthread_rwlock_unlock)(&rwlock), 0);
 
     PTE_EXPECT_EQ(PTE_API(pthread_rwlock_timedrdlock)(&rwlock, &invalid),

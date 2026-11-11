@@ -12,6 +12,7 @@ endif()
 
 option(PTE_BUILD_TESTS "Build host tests" ${PTE_BUILD_TESTS_DEFAULT})
 option(PTE_BUILD_VITA_TESTS "Build Vita tests" OFF)
+option(PTE_BUILD_CONFORMANCE_HOST "Build the prefixed host conformance library" OFF)
 set(PTE_SANITIZE "" CACHE STRING "Comma-separated sanitizers")
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
@@ -176,6 +177,26 @@ endif()
 
 if(PTE_BUILD_TESTS AND PTE_IS_VITA)
     message(FATAL_ERROR "PTE_BUILD_TESTS is host-only; disable it for Vita")
+endif()
+
+if(PTE_BUILD_CONFORMANCE_HOST)
+    if(PTE_IS_VITA)
+        message(FATAL_ERROR
+            "PTE_BUILD_CONFORMANCE_HOST requires a native host toolchain")
+    endif()
+    add_library(vita-pthread-conformance-host STATIC
+        ${PTE_CORE_SOURCES}
+        tests/host/pte_backend_host.c
+    )
+    target_include_directories(vita-pthread-conformance-host PRIVATE
+        src
+        tests/host
+    )
+    target_compile_features(vita-pthread-conformance-host PRIVATE c_std_11)
+    target_compile_definitions(vita-pthread-conformance-host PRIVATE
+        PTE_HOST_TEST=1
+    )
+    pte_enable_warnings(vita-pthread-conformance-host)
 endif()
 
 if(PTE_BUILD_TESTS)

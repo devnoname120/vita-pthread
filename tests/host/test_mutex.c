@@ -198,6 +198,8 @@ static int mutex_ownership_try_timeout_and_destroy(void)
     pte_pthread_mutex_t mutex = PTE_PTHREAD_MUTEX_INITIALIZER;
     struct mutex_operation_probe probe;
     pte_pthread_t thread;
+    struct timespec invalid_negative = {0, -1L};
+    struct timespec invalid_large = {0, 1000000000L};
 
     atomic_init(&probe.ready, 0);
     atomic_init(&probe.go, 0);
@@ -205,6 +207,13 @@ static int mutex_ownership_try_timeout_and_destroy(void)
     probe.operation = 0;
     probe.result = -1;
     PTE_EXPECT_EQ(PTE_API(pthread_mutex_lock)(&mutex), 0);
+    PTE_EXPECT_EQ(PTE_API(pthread_mutex_trylock)(&mutex), EBUSY);
+    PTE_EXPECT_EQ(PTE_API(pthread_mutex_timedlock)(
+                      &mutex, &invalid_negative),
+                  EINVAL);
+    PTE_EXPECT_EQ(PTE_API(pthread_mutex_timedlock)(
+                      &mutex, &invalid_large),
+                  EINVAL);
     probe.deadline = realtime_after_us(-INT64_C(1000));
     PTE_EXPECT_EQ(PTE_API(pthread_mutex_timedlock)(&mutex, &probe.deadline),
                   EDEADLK);

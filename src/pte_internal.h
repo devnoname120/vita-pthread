@@ -159,6 +159,7 @@ struct pte_barrier {
     uint32_t magic;
     atomic_uint references;
     atomic_int removed;
+    struct pte_barrier *object_next;
     pte_os_uid_t mutex;
     struct pte_wait_queue waiters;
     size_t waiter_count;

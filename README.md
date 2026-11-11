@@ -6,8 +6,8 @@ Vita backend maps that core directly to public SCE thread-manager primitives.
 
 The implementation preserves VitaSDK's 32-bit `pthread_t`, pointer-based object
 handles, 16-byte `pthread_once_t`, static initializer encodings, cancellation
-constants, and public function names. It does not reuse the previous VitaSDK
-pthread implementation.
+constants, and the 116-function standard/compatibility surface used by VitaSDK
+consumers. It does not reuse the previous VitaSDK pthread implementation.
 
 ## Host verification
 
@@ -25,6 +25,26 @@ The default build also compiles:
 - SCE translation tests for result codes, CPU masks, object information,
   clocks, timeouts, and current-thread cache access;
 - the device stress runner against target-like headers.
+
+## Independent conformance tests
+
+Pinned Open POSIX pthread inventories from Linux Test Project and the Bytecode
+Alliance fork run unchanged against a prefixed host build:
+
+```sh
+./tools/conformance/run-host.sh \
+  --suite ltp-open-posix \
+  --families pthread \
+  --output build/conformance/ltp-pthread
+```
+
+The two inventories produced 782 classified executions with zero unclassified
+results. Five external assertions exposed three POSIX semantic defects, and two
+additional tests exposed barrier handle-lifecycle defects; all now have project
+RED/GREEN regressions. A 34-test portable subset passes in both Vita3K and a
+physical firmware-3.65 devkit. See `docs/conformance.md` and the per-test
+`docs/conformance-results.json` evidence. This is testing of the documented
+supported subset, not a claim of complete POSIX conformance.
 
 ## Vita build
 
@@ -112,4 +132,4 @@ remain unsupported and fail with `ENOSYS`.
   authoritative identity and lifecycle state remain generation-checked.
 
 Compatibility limits and exact verification evidence are documented under
-`docs/compatibility.md` and `docs/testing.md`.
+`docs/compatibility.md`, `docs/testing.md`, and `docs/conformance.md`.

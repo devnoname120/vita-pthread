@@ -1,0 +1,20 @@
+{
+  "ltp-open-posix": {
+    "repository": "https://github.com/linux-test-project/ltp.git",
+    "revision": "2279d708c817db657611a30c427c7d06c4360049",
+    "release": "20260930",
+    "checkout": "build/external/ltp-20260930",
+    "suite_root": "testcases/open_posix_testsuite",
+    "license": "GPL-2.0-or-later and BSD-2-Clause; inspect each upstream file",
+    "runner": "ltp"
+  },
+  "bytecode-open-posix": {
+    "repository": "https://github.com/bytecodealliance/open-posix-test-suite.git",
+    "revision": "d59ca0323d2ed0884cb104676986923abaaa84ca",
+    "release": "pinned main revision",
+    "checkout": "build/external/open-posix-bytecode-d59ca032",
+    "suite_root": ".",
+    "license": "GPL-2.0; inspect each upstream file",
+    "runner": "standalone"
+  }
+}

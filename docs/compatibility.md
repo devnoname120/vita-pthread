@@ -18,6 +18,15 @@ consumers and Android NDK/so-loader ports:
 - the historical `sem_open` declaration returning `int`;
 - C and C++ compatibility for `pthread.h`, `sched.h`, and `semaphore.h`.
 
+Two non-POSIX extensions exported by the older pthreads-win32-derived VitaSDK
+library are not retained: `pthread_terminate()` and
+`pthread_timechange_handler_np()`. The former resets process-global library
+state and is unsafe while any pthread object or thread remains live. The latter
+is a Windows `WM_TIMECHANGE` compatibility callback that broadcasts all known
+condition variables. `vita-pthread` instead recomputes absolute deadlines after
+bounded kernel waits and exposes neither process-global reset nor a manual
+clock-change callback. Consumers that call either extension require adaptation.
+
 Internally, `pthread_t` is a registry token rather than a raw `SceUID`. Its low
 bits identify a slot and its upper bits identify a generation. Reusing a kernel
 thread ID or a registry slot therefore cannot make an old public token refer to

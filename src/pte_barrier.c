@@ -3,6 +3,8 @@
 #include <errno.h>
 #include <stdlib.h>
 
+static struct pte_barrier *pte_barrier_objects;
+
 static int pte_barrier_object_lock(void)
 {
     int result = pte_runtime_ensure();
@@ -16,6 +18,39 @@ static int pte_barrier_object_lock(void)
 static void pte_barrier_object_unlock(void)
 {
     (void)pte_os_mutex_unlock(pte_runtime_object_mutex(), 1);
+}
+
+static struct pte_barrier *pte_barrier_find_object_locked(
+    pte_pthread_barrier_t value)
+{
+    struct pte_barrier *object = pte_barrier_objects;
+
+    while (object != NULL) {
+        if (object == value)
+            return object;
+        object = object->object_next;
+    }
+    return NULL;
+}
+
+static void pte_barrier_register_object_locked(struct pte_barrier *object)
+{
+    object->object_next = pte_barrier_objects;
+    pte_barrier_objects = object;
+}
+
+static void pte_barrier_unregister_object_locked(struct pte_barrier *object)
+{
+    struct pte_barrier **link = &pte_barrier_objects;
+
+    while (*link != NULL) {
+        if (*link == object) {
+            *link = object->object_next;
+            object->object_next = NULL;
+            return;
+        }
+        link = &(*link)->object_next;
+    }
 }
 
 static int pte_barrier_lock(struct pte_barrier *barrier)
@@ -89,6 +124,7 @@ static void pte_barrier_release(struct pte_barrier *object)
 static int pte_barrier_acquire(pte_pthread_barrier_t *barrier,
                                struct pte_barrier **result)
 {
+    pte_pthread_barrier_t value;
     struct pte_barrier *object;
     int error;
 
@@ -98,7 +134,8 @@ static int pte_barrier_acquire(pte_pthread_barrier_t *barrier,
     error = pte_barrier_object_lock();
     if (error != 0)
         return error;
-    object = __atomic_load_n(barrier, __ATOMIC_ACQUIRE);
+    value = __atomic_load_n(barrier, __ATOMIC_ACQUIRE);
+    object = pte_barrier_find_object_locked(value);
     if (object == NULL || object->magic != PTE_BARRIER_MAGIC ||
         atomic_load_explicit(&object->removed, memory_order_acquire) != 0) {
         pte_barrier_object_unlock();
@@ -213,6 +250,13 @@ int PTE_API(pthread_barrier_init)(pte_pthread_barrier_t *barrier,
         pte_barrier_discard_object(object);
         return error;
     }
+    if (pte_barrier_find_object_locked(
+            __atomic_load_n(barrier, __ATOMIC_ACQUIRE)) != NULL) {
+        pte_barrier_object_unlock();
+        pte_barrier_discard_object(object);
+        return EBUSY;
+    }
+    pte_barrier_register_object_locked(object);
     __atomic_store_n(barrier, object, __ATOMIC_RELEASE);
     pte_barrier_object_unlock();
     return 0;
@@ -220,6 +264,7 @@ int PTE_API(pthread_barrier_init)(pte_pthread_barrier_t *barrier,
 
 int PTE_API(pthread_barrier_destroy)(pte_pthread_barrier_t *barrier)
 {
+    pte_pthread_barrier_t value;
     struct pte_barrier *object;
     int error;
 
@@ -228,7 +273,8 @@ int PTE_API(pthread_barrier_destroy)(pte_pthread_barrier_t *barrier)
     error = pte_barrier_object_lock();
     if (error != 0)
         return error;
-    object = __atomic_load_n(barrier, __ATOMIC_ACQUIRE);
+    value = __atomic_load_n(barrier, __ATOMIC_ACQUIRE);
+    object = pte_barrier_find_object_locked(value);
     if (object == NULL || object->magic != PTE_BARRIER_MAGIC ||
         atomic_load_explicit(&object->removed, memory_order_acquire) != 0) {
         pte_barrier_object_unlock();
@@ -254,6 +300,7 @@ int PTE_API(pthread_barrier_destroy)(pte_pthread_barrier_t *barrier)
         pte_barrier_object_unlock();
         return pte_map_mutex_error(error, 0);
     }
+    pte_barrier_unregister_object_locked(object);
     atomic_store_explicit(&object->removed, 1, memory_order_release);
     __atomic_store_n(barrier, NULL, __ATOMIC_RELEASE);
     pte_barrier_object_unlock();

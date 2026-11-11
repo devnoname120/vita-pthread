@@ -106,6 +106,17 @@ The non-stress suites cover:
   affinity, and checked 64-bit deadline conversion;
 - public ABI constants, sizes, function declarations, and C/C++ header use.
 
+## Independent conformance-oriented coverage
+
+The project also runs two pinned Open POSIX pthread inventories without editing
+their semantic assertions. The harness redirects their public calls to a
+prefixed production build, prevents unsupported APIs from falling through to
+the host libc, and emits per-test JSON classifications. The final inventories
+contained 388 LTP tests and 394 Bytecode-fork tests, with zero unclassified
+results. A 34-test portable subset passes in Vita3K and on the physical devkit.
+See `conformance.md` and `conformance-results.json` for revisions, category
+counts, discovered defects, source hashes, and runtime evidence.
+
 ## Vita backend and device runner
 
 On a host without a complete VitaSDK toolchain, the default build still:
@@ -159,9 +170,9 @@ fresh build directories:
 
 | Configuration | `vita-pthread-tests` | Backend stub tests | Result |
 |---|---:|---:|---|
-| Debug | 11.11 s | 0.18 s | Passed |
-| ASan + UBSan | 18.81 s | 0.20 s | Passed with no sanitizer diagnostic |
-| TSan | 40.51 s | 0.18 s | Passed with no race diagnostic |
+| Debug | 9.45 s | 0.15 s | Passed |
+| ASan + UBSan | 13.15 s | 0.27 s | Passed with no sanitizer diagnostic |
+| TSan | 38.33 s | 0.15 s | Passed with no race diagnostic |
 
 The default seed and three additional base seeds (`0x1`,
 `0x123456789abcdef0`, and `0xdeadbeefcafebabe`) completed every aggregate
@@ -193,7 +204,7 @@ only `sce_sys/param.sfo` and the matching `eboot.bin`; its title ID is
 `VPTST0001`. The tested SELF SHA-256 is:
 
 ```text
-9ba576a9bd2dd37b99cf28699a4042ed51019445217691a5977ad44e863eb04e
+be99c45a96462ac16c3ef2a819764a5d9be342b8983e4510e9b66a4b11db3c18
 ```
 
 ### Vita3K execution

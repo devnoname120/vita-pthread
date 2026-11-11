@@ -173,7 +173,7 @@ static int pte_mutex_record_lock(struct pte_mutex *object,
     if (pte_mutex_depth(ownership) != 0U &&
         pte_mutex_owner(ownership) == current &&
         object->type != PTE_PTHREAD_MUTEX_RECURSIVE)
-        return EDEADLK;
+        return try_only != 0 ? EBUSY : EDEADLK;
 
     if (try_only != 0)
         result = pte_os_mutex_try_lock(object->native, 1);
@@ -461,7 +461,11 @@ int PTE_API(pthread_mutex_timedlock)(pte_pthread_mutex_t *mutex,
                                      const struct timespec *absolute)
 {
     struct pte_mutex *object;
-    int error = pte_mutex_acquire(mutex, &object);
+    int error;
+
+    if (pte_timespec_validate(absolute) != 0)
+        return EINVAL;
+    error = pte_mutex_acquire(mutex, &object);
 
     if (error != 0)
         return error;
