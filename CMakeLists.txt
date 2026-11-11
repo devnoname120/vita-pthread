@@ -16,6 +16,7 @@ if(PTE_BUILD_TESTS)
         src/pte_attr.c
         src/pte_cancel.c
         src/pte_error.c
+        src/pte_mutex.c
         src/pte_park.c
         src/pte_registry.c
         src/pte_runtime.c
@@ -26,6 +27,7 @@ if(PTE_BUILD_TESTS)
         tests/host/test_cancel.c
         tests/host/test_foundation.c
         tests/host/test_main.c
+        tests/host/test_mutex.c
         tests/host/test_registry.c
         tests/host/test_thread.c
         tests/host/test_time.c

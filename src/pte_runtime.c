@@ -13,6 +13,7 @@ static atomic_int pte_runtime_state = PTE_RUNTIME_UNINITIALIZED;
 static pte_os_uid_t pte_registry_mutex;
 static pte_os_uid_t pte_key_mutex;
 static pte_os_uid_t pte_once_mutex;
+static pte_os_uid_t pte_object_mutex;
 
 static int pte_runtime_create_mutex(pte_os_uid_t *result, const char *name)
 {
@@ -40,8 +41,15 @@ static int pte_runtime_initialize(void)
     if (result != 0)
         goto delete_keys;
 
+    result = pte_runtime_create_mutex(&pte_object_mutex, "pte-objects");
+    if (result != 0)
+        goto delete_once;
+
     return 0;
 
+delete_once:
+    (void)pte_os_mutex_delete(pte_once_mutex);
+    pte_once_mutex = 0;
 delete_keys:
     (void)pte_os_mutex_delete(pte_key_mutex);
     pte_key_mutex = 0;
@@ -96,4 +104,9 @@ pte_os_uid_t pte_runtime_key_mutex(void)
 pte_os_uid_t pte_runtime_once_mutex(void)
 {
     return pte_once_mutex;
+}
+
+pte_os_uid_t pte_runtime_object_mutex(void)
+{
+    return pte_object_mutex;
 }

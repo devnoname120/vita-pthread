@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 
 #if defined(PTE_HOST_TEST)
 #define PTE_API(name) v##name
@@ -43,6 +44,12 @@ enum {
     PTE_PTHREAD_CANCEL_DEFERRED = 1,
     PTE_PTHREAD_CANCEL_ENABLE = 0,
     PTE_PTHREAD_CANCEL_DISABLE = 1,
+    PTE_PTHREAD_PROCESS_PRIVATE = 0,
+    PTE_PTHREAD_PROCESS_SHARED = 1,
+    PTE_PTHREAD_MUTEX_NORMAL = 0,
+    PTE_PTHREAD_MUTEX_RECURSIVE = 1,
+    PTE_PTHREAD_MUTEX_ERRORCHECK = 2,
+    PTE_PTHREAD_MUTEX_DEFAULT = PTE_PTHREAD_MUTEX_NORMAL,
     PTE_SCHED_OTHER = 0,
     PTE_SCHED_FIFO = 1,
     PTE_SCHED_RR = 2,
@@ -53,6 +60,12 @@ enum {
 };
 
 #define PTE_PTHREAD_CANCELED ((void *)(intptr_t)-1)
+#define PTE_PTHREAD_MUTEX_INITIALIZER \
+    ((pte_pthread_mutex_t)(intptr_t)-1)
+#define PTE_PTHREAD_RECURSIVE_MUTEX_INITIALIZER \
+    ((pte_pthread_mutex_t)(intptr_t)-2)
+#define PTE_PTHREAD_ERRORCHECK_MUTEX_INITIALIZER \
+    ((pte_pthread_mutex_t)(intptr_t)-3)
 
 struct pte_sched_param {
     int sched_priority;
@@ -112,6 +125,30 @@ void PTE_API(pthread_testcancel)(void);
 void pte_push_cleanup(pte_cleanup_t *cleanup,
                       pte_cleanup_callback_t routine, void *arg);
 pte_cleanup_t *pte_pop_cleanup(int execute);
+
+int PTE_API(pthread_mutexattr_init)(pte_pthread_mutexattr_t *attr);
+int PTE_API(pthread_mutexattr_destroy)(pte_pthread_mutexattr_t *attr);
+int PTE_API(pthread_mutexattr_getpshared)(
+    const pte_pthread_mutexattr_t *attr, int *pshared);
+int PTE_API(pthread_mutexattr_setpshared)(pte_pthread_mutexattr_t *attr,
+                                          int pshared);
+int PTE_API(pthread_mutexattr_gettype)(const pte_pthread_mutexattr_t *attr,
+                                       int *type);
+int PTE_API(pthread_mutexattr_settype)(pte_pthread_mutexattr_t *attr,
+                                       int type);
+int PTE_API(pthread_mutexattr_getkind_np)(
+    const pte_pthread_mutexattr_t *attr, int *kind);
+int PTE_API(pthread_mutexattr_setkind_np)(pte_pthread_mutexattr_t *attr,
+                                          int kind);
+
+int PTE_API(pthread_mutex_init)(pte_pthread_mutex_t *mutex,
+                                const pte_pthread_mutexattr_t *attr);
+int PTE_API(pthread_mutex_destroy)(pte_pthread_mutex_t *mutex);
+int PTE_API(pthread_mutex_lock)(pte_pthread_mutex_t *mutex);
+int PTE_API(pthread_mutex_trylock)(pte_pthread_mutex_t *mutex);
+int PTE_API(pthread_mutex_timedlock)(pte_pthread_mutex_t *mutex,
+                                     const struct timespec *absolute);
+int PTE_API(pthread_mutex_unlock)(pte_pthread_mutex_t *mutex);
 
 pte_pthread_t PTE_API(pthread_self)(void);
 

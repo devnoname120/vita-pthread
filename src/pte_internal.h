@@ -30,6 +30,8 @@ enum pte_waiter_state {
 
 enum {
     PTE_ATTR_MAGIC = 0x43545452U,
+    PTE_MUTEX_ATTR_MAGIC = 0x4d415454U,
+    PTE_MUTEX_MAGIC = 0x4d555458U,
     PTE_PARK_WAKE = 0x00000001U,
     PTE_PARK_CANCEL = 0x00000002U
 };
@@ -60,6 +62,21 @@ struct pte_attr {
     int sched_policy;
     int inherit_sched;
     int scope;
+};
+
+struct pte_mutex_attr {
+    uint32_t magic;
+    int type;
+    int pshared;
+};
+
+struct pte_mutex {
+    uint32_t magic;
+    atomic_uint references;
+    atomic_int removed;
+    pte_os_uid_t native;
+    int type;
+    atomic_uint_fast64_t ownership;
 };
 
 struct pte_thread {
@@ -94,9 +111,17 @@ int pte_runtime_ensure(void);
 pte_os_uid_t pte_runtime_registry_mutex(void);
 pte_os_uid_t pte_runtime_key_mutex(void);
 pte_os_uid_t pte_runtime_once_mutex(void);
+pte_os_uid_t pte_runtime_object_mutex(void);
 
 void pte_attr_set_defaults(struct pte_attr *attr);
 int pte_attr_copy(const pte_pthread_attr_t *attr, struct pte_attr *result);
+
+int pte_mutex_acquire(pte_pthread_mutex_t *mutex,
+                      struct pte_mutex **object);
+void pte_mutex_release(struct pte_mutex *object);
+int pte_mutex_wait_release(pte_pthread_mutex_t *mutex,
+                           struct pte_mutex **object);
+int pte_mutex_wait_reacquire(struct pte_mutex *object);
 
 struct pte_thread *pte_thread_record_create(pte_os_uid_t os_thread,
                                             int adopted);
