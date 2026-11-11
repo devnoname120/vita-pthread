@@ -13,21 +13,33 @@ if(PTE_BUILD_TESTS)
     enable_testing()
 
     add_executable(vita-pthread-tests
+        src/pte_attr.c
         src/pte_error.c
         src/pte_registry.c
         src/pte_runtime.c
+        src/pte_thread.c
         src/pte_time.c
         tests/host/pte_backend_host.c
         tests/host/test_backend.c
         tests/host/test_foundation.c
         tests/host/test_main.c
         tests/host/test_registry.c
+        tests/host/test_thread.c
         tests/host/test_time.c
     )
     target_include_directories(vita-pthread-tests PRIVATE src tests/host)
     target_compile_features(vita-pthread-tests PRIVATE c_std_11)
     target_compile_definitions(vita-pthread-tests PRIVATE PTE_HOST_TEST=1)
     pte_enable_warnings(vita-pthread-tests)
+    if(PTE_SANITIZE)
+        target_compile_options(vita-pthread-tests PRIVATE
+            "-fsanitize=${PTE_SANITIZE}"
+            -fno-omit-frame-pointer
+        )
+        target_link_options(vita-pthread-tests PRIVATE
+            "-fsanitize=${PTE_SANITIZE}"
+        )
+    endif()
 
     add_test(NAME vita-pthread-tests COMMAND vita-pthread-tests)
 endif()

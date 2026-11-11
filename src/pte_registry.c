@@ -82,9 +82,12 @@ struct pte_thread *pte_thread_record_create(pte_os_uid_t os_thread,
 
     atomic_init(&record->references, 1U);
     atomic_init(&record->removed, 0);
+    atomic_init(&record->lifecycle, PTE_THREAD_NEW);
     record->os_thread = os_thread;
     record->adopted = adopted != 0;
     record->detached = adopted != 0;
+    record->sched_policy = PTE_SCHED_OTHER;
+    record->sched_priority = PTE_PTHREAD_PRIORITY_DEFAULT;
 
     record->state_mutex = pte_os_mutex_create("pte-thread", 0, 0);
     if (record->state_mutex < 0) {
@@ -289,6 +292,11 @@ struct pte_thread *pte_thread_current_record(void)
     if (candidate == NULL)
         return NULL;
     candidate->identity = identity;
+    candidate->affinity = identity.affinity;
+    if (identity.priority >= 128 && identity.priority <= 191)
+        candidate->sched_priority = 319 - identity.priority;
+    atomic_store_explicit(&candidate->lifecycle, PTE_THREAD_RUNNING,
+                          memory_order_release);
 
     result = pte_registry_lock();
     if (result != 0) {

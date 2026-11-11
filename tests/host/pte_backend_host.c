@@ -1,4 +1,5 @@
 #include "pte_backend.h"
+#include "pte_backend_host_test.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -73,6 +74,7 @@ struct host_rwlock {
 static pthread_mutex_t host_objects_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct host_object *host_objects;
 static atomic_int_least32_t host_next_uid = 1;
+static atomic_int host_fail_thread_start;
 static _Thread_local struct host_thread *host_current_thread;
 static _Thread_local void *host_thread_cache;
 static _Thread_local int host_exit_status;
@@ -200,11 +202,14 @@ static void host_thread_mark_done(struct host_thread *thread, int status)
     pthread_mutex_unlock(&thread->lock);
 }
 
+static void host_thread_destroy(struct host_thread *thread);
+static void host_thread_finish(struct host_thread *thread, int status);
+
 static void host_thread_cleanup(void *argument)
 {
     struct host_thread *thread = argument;
 
-    host_thread_mark_done(thread, host_exit_status);
+    host_thread_finish(thread, host_exit_status);
 }
 
 static void *host_thread_main(void *argument)
@@ -218,7 +223,7 @@ static void *host_thread_main(void *argument)
     status = thread->entry(thread->argument_size, thread->argument);
     host_exit_status = status;
     pthread_cleanup_pop(0);
-    host_thread_mark_done(thread, status);
+    host_thread_finish(thread, status);
     return NULL;
 }
 
@@ -228,6 +233,19 @@ static void host_thread_destroy(struct host_thread *thread)
     pthread_cond_destroy(&thread->condition);
     pthread_mutex_destroy(&thread->lock);
     free(thread);
+}
+
+static void host_thread_finish(struct host_thread *thread, int status)
+{
+    host_thread_mark_done(thread, status);
+    if (!thread->self_delete)
+        return;
+    if (host_remove_object(&thread->object) != PTE_OS_OK)
+        return;
+    (void)pthread_detach(pthread_self());
+    if (host_current_thread == thread)
+        host_current_thread = NULL;
+    host_thread_destroy(thread);
 }
 
 static struct host_thread *host_current_thread_get(void)
@@ -309,9 +327,13 @@ int pte_os_thread_start(pte_os_uid_t thread_id, size_t args, const void *argp)
         thread_id, HOST_OBJECT_THREAD);
     pthread_attr_t attributes;
     int result;
+    int injected_error = atomic_exchange_explicit(&host_fail_thread_start, 0,
+                                                   memory_order_acq_rel);
 
     if (thread == NULL)
         return PTE_OS_ERROR_NOT_FOUND;
+    if (injected_error != 0)
+        return injected_error;
     if (args > 0 && argp == NULL)
         return PTE_OS_ERROR_INVALID;
     if (pthread_mutex_lock(&thread->lock) != 0)
@@ -993,4 +1015,22 @@ int pte_os_delay_us(uint32_t delay_us)
 int pte_os_yield(void)
 {
     return sched_yield() == 0 ? PTE_OS_OK : PTE_OS_ERROR_GENERIC;
+}
+
+void pte_host_fail_next_thread_start(int error)
+{
+    atomic_store_explicit(&host_fail_thread_start, error, memory_order_release);
+}
+
+size_t pte_host_object_count(void)
+{
+    struct host_object *cursor;
+    size_t count = 0;
+
+    if (pthread_mutex_lock(&host_objects_lock) != 0)
+        return 0;
+    for (cursor = host_objects; cursor != NULL; cursor = cursor->next)
+        ++count;
+    pthread_mutex_unlock(&host_objects_lock);
+    return count;
 }
