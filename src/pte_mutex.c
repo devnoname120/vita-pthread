@@ -70,6 +70,7 @@ static int pte_mutex_create_object(int type, struct pte_mutex **result)
     struct pte_mutex *object;
     unsigned attr = 0;
 
+    *result = NULL;
     object = calloc(1, sizeof(*object));
     if (object == NULL)
         return ENOMEM;
@@ -80,7 +81,7 @@ static int pte_mutex_create_object(int type, struct pte_mutex **result)
         int error = pte_map_mutex_error(object->native, 0);
 
         free(object);
-        return error;
+        return error != 0 ? error : EIO;
     }
     object->magic = PTE_MUTEX_MAGIC;
     atomic_init(&object->references, 1U);

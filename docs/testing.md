@@ -126,6 +126,17 @@ cmake -S . -B build/vita -G Ninja \
 cmake --build build/vita --parallel
 ```
 
+The repository also provides a reproducible official-container build:
+
+```sh
+./tools/verify-official-vitasdk.sh
+```
+
+By default the script uses the exact official image digest recorded in the
+script, mounts the checkout at `/workspace`, and creates a fresh Release build
+under `build/official-vitasdk`. `PTE_VITASDK_IMAGE` can override the image when
+testing a newer official snapshot intentionally.
+
 The expected outputs are `libpthread.a`, `vita-pthread-tests.self`, and
 `vita-pthread-tests.vpk`. The device runner uses a direct-SCE watchdog outside
 the pthread implementation and prints a monotonically numbered phase before
@@ -143,14 +154,14 @@ host or stub matrix is not a substitute for executing the SELF on hardware.
 
 ## Recorded evidence
 
-The final clean verification on 2026-11-11 used AppleClang 21.0.0 and fresh
-build directories:
+The final clean host verification on 2026-11-11 used AppleClang 21.0.0 and
+fresh build directories:
 
 | Configuration | `vita-pthread-tests` | Backend stub tests | Result |
 |---|---:|---:|---|
-| Debug | 7.99 s | 0.20 s | Passed |
-| ASan + UBSan | 12.32 s | 0.20 s | Passed with no sanitizer diagnostic |
-| TSan | 33.14 s | 0.15 s | Passed with no race diagnostic |
+| Debug | 11.11 s | 0.18 s | Passed |
+| ASan + UBSan | 18.81 s | 0.20 s | Passed with no sanitizer diagnostic |
+| TSan | 40.51 s | 0.18 s | Passed with no race diagnostic |
 
 The default seed and three additional base seeds (`0x1`,
 `0x123456789abcdef0`, and `0xdeadbeefcafebabe`) completed every aggregate
@@ -158,17 +169,53 @@ subtest with the exact lifecycle, condition, semaphore, once, barrier, and
 registry progress counts. The rwlock subtest completed its bounded writer
 deadline in every run.
 
-The C ABI fixture referenced 116 public functions. The final host archive and a
-separate `armv7a-none-eabi` strict-warning compilation of every core/backend
-source each defined the same 116-symbol set with no missing or additional public
-API symbol. The ARM pass also compiled the Vita device runner. Aggregate archive
-references outside the implementation were limited to expected C/compiler
-runtime functions, public SCE thread-manager/process-manager calls, and
-`vitasdk_get_pthread_data`.
+The C ABI fixture referenced 116 public functions. The final host archive, the
+independent `armv7a-none-eabi` strict-warning pass, and the production VitaSDK
+archive each defined the same 116-symbol set with no missing or additional
+public API symbol. Aggregate archive references outside the implementation were
+limited to expected C/compiler-runtime functions, public SCE
+thread-manager/process-manager calls, and `vitasdk_get_pthread_data`.
 
-No complete VitaSDK toolchain was installed in the verification environment:
-`arm-vita-eabi-gcc`, `vita-elf-create`, `vita-make-fself`, and `vita-pack-vpk`
-were unavailable and `VITASDK` was unset. Consequently, generation of a real
-SELF/VPK and execution on Vita hardware remain unexecuted external checks. The
-target-like SCE backend contract, ARM object build, stub runner, and host
-sanitizer matrix do not substitute for that hardware run.
+### Official VitaSDK image
+
+The production build used the official full image:
+
+```text
+vitasdk/vitasdk@sha256:8f3dff1177e42cfda69f4737fb54c97fcb2e251781784e67bca21424ee49fd40
+```
+
+Its metadata identified channel `2026.08`, sequence `2026111076`, core release
+`sdk-snapshot-20260825.611.1`, package release
+`packages-2026.08-snapshot-20261110.63.1`, GCC 15.2.0, and CMake 3.28.3. The
+strict Release build produced `libpthread.a`, the executable ELF and VELF, a
+SELF, and a VPK. The executable is ELF32 ARM EABI5 hard-float. The VPK contains
+only `sce_sys/param.sfo` and the matching `eboot.bin`; its title ID is
+`VPTST0001`. The tested SELF SHA-256 is:
+
+```text
+9ba576a9bd2dd37b99cf28699a4042ed51019445217691a5977ad44e863eb04e
+```
+
+### Vita3K execution
+
+The VPK was installed and run with Vita3K v0.2.1 build 4178, commit `2c2c8bf1`,
+using the SDL frontend. The log reported phases 1 through 6 in order, followed
+by `PASS phases=6`; Vita3K then reported application exit code zero. No `FAIL`
+or `WATCHDOG` record was emitted.
+
+### Physical devkit execution
+
+The identical SELF was served over `host0:` and launched through LOADP on a PS
+Vita development kit running firmware 3.65. Its TTY stream reported phases 1
+through 6 in order and `PASS phases=6`; LOADP reported process exit status zero.
+The session controller then confirmed that the target was powered off.
+
+On this LOADP/AppMgr implementation, adding an extra `-titleid VPTST0001`
+argument to a direct `host0:` SELF launch returns `0x30083`, corresponding to
+`SCE_ERROR_ERRNO_ENOSYS`. Launching the same SELF without that argument is the
+validated path; installed titles continue to launch by title ID.
+
+These runtime checks cover the high-risk integration phases on one Vita3K build
+and one 3.65 devkit. They complement rather than replace the larger host stress
+matrix and do not, by themselves, establish behavior on every firmware or
+hardware variant.

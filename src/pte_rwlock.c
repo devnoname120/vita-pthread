@@ -56,6 +56,7 @@ static int pte_rwlock_create_object(struct pte_rwlock **result)
 {
     struct pte_rwlock *object = calloc(1, sizeof(*object));
 
+    *result = NULL;
     if (object == NULL)
         return ENOMEM;
     object->native = pte_os_rwlock_create("pthread-rwlock", 0);
@@ -63,7 +64,7 @@ static int pte_rwlock_create_object(struct pte_rwlock **result)
         int error = pte_map_rwlock_error(object->native, 0);
 
         free(object);
-        return error;
+        return error != 0 ? error : EIO;
     }
     object->readers_mutex = pte_os_mutex_create("pthread-rwlock-readers",
                                                  0, 0);
@@ -72,7 +73,7 @@ static int pte_rwlock_create_object(struct pte_rwlock **result)
 
         (void)pte_os_rwlock_delete(object->native);
         free(object);
-        return error;
+        return error != 0 ? error : EIO;
     }
     object->magic = PTE_RWLOCK_MAGIC;
     atomic_init(&object->references, 1U);

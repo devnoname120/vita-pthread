@@ -4,9 +4,9 @@
 #include <semaphore.h>
 #include <stdatomic.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <time.h>
 
+#include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 
@@ -27,9 +27,10 @@ static atomic_uint pte_phase;
 static int pte_fail(const char *expression, long long actual,
                     long long expected, int line)
 {
-    (void)printf("FAIL phase=%u line=%d %s actual=%lld expected=%lld\n",
-                 atomic_load_explicit(&pte_phase, memory_order_acquire),
-                 line, expression, actual, expected);
+    (void)sceClibPrintf(
+        "FAIL phase=%u line=%d %s actual=%lld expected=%lld\n",
+        atomic_load_explicit(&pte_phase, memory_order_acquire),
+        line, expression, actual, expected);
     return 1;
 }
 
@@ -51,7 +52,7 @@ static int pte_fail(const char *expression, long long actual,
 static void pte_begin_phase(unsigned int phase, const char *name)
 {
     atomic_store_explicit(&pte_phase, phase, memory_order_release);
-    (void)printf("PHASE %u %s\n", phase, name);
+    (void)sceClibPrintf("PHASE %u %s\n", phase, name);
 }
 
 static int pte_wait_for_atomic(atomic_int *value, int expected)
@@ -93,8 +94,9 @@ static int pte_watchdog_entry(size_t arg_size, void *argument_block)
             return 0;
         (void)sceKernelDelayThread(PTE_VITA_WATCHDOG_DELAY_US);
     }
-    (void)printf("WATCHDOG phase=%u\n",
-                 atomic_load_explicit(&pte_phase, memory_order_acquire));
+    (void)sceClibPrintf(
+        "WATCHDOG phase=%u\n",
+        atomic_load_explicit(&pte_phase, memory_order_acquire));
     (void)sceKernelExitProcess(1);
     return 1;
 }
@@ -531,12 +533,12 @@ int main(void)
         "pte-watchdog", pte_watchdog_entry, 128, 64U * 1024U, 0U,
         SCE_KERNEL_THREAD_CPU_AFFINITY_MASK_DEFAULT, NULL);
     if (watchdog < 0) {
-        (void)printf("FAIL watchdog-create=%d\n", watchdog);
+        (void)sceClibPrintf("FAIL watchdog-create=%d\n", watchdog);
         return 1;
     }
     result = sceKernelStartThread(watchdog, 0U, NULL);
     if (result < 0) {
-        (void)printf("FAIL watchdog-start=%d\n", result);
+        (void)sceClibPrintf("FAIL watchdog-start=%d\n", result);
         (void)sceKernelDeleteThread(watchdog);
         return 1;
     }
@@ -546,6 +548,6 @@ int main(void)
     (void)sceKernelWaitThreadEnd(watchdog, &watchdog_status, NULL);
     (void)sceKernelDeleteThread(watchdog);
     if (result == 0)
-        (void)printf("PASS phases=6\n");
+        (void)sceClibPrintf("PASS phases=6\n");
     return result;
 }

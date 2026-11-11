@@ -51,6 +51,7 @@ static int pte_barrier_create_object(unsigned int count,
 {
     struct pte_barrier *object = calloc(1, sizeof(*object));
 
+    *result = NULL;
     if (object == NULL)
         return ENOMEM;
     object->mutex = pte_os_mutex_create("pthread-barrier", 0, 0);
@@ -58,7 +59,7 @@ static int pte_barrier_create_object(unsigned int count,
         int error = pte_map_mutex_error(object->mutex, 0);
 
         free(object);
-        return error;
+        return error != 0 ? error : EIO;
     }
     object->magic = PTE_BARRIER_MAGIC;
     atomic_init(&object->references, 1U);

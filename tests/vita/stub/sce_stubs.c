@@ -3,11 +3,18 @@
 #include <limits.h>
 #include <string.h>
 
+#include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
 #include <vitasdk/utils.h>
 
 int errno;
 struct pte_sce_stub_state pte_sce_stub;
+
+int sceClibPrintf(const char *format, ...)
+{
+    (void)format;
+    return 0;
+}
 
 static int pte_sce_stub_result(int success)
 {

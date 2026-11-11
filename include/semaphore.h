@@ -8,6 +8,13 @@
 #define _POSIX_SEMAPHORES 200112L
 #endif
 
+#ifdef SEM_NSEMS_MAX
+#undef SEM_NSEMS_MAX
+#endif
+#ifdef SEM_VALUE_MAX
+#undef SEM_VALUE_MAX
+#endif
+
 #define SEM_NSEMS_MAX 1024
 #define SEM_VALUE_MAX 32767
 

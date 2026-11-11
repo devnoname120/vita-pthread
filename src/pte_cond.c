@@ -98,6 +98,7 @@ static int pte_cond_create_object(clockid_t clock_id,
 {
     struct pte_cond *object = calloc(1, sizeof(*object));
 
+    *result = NULL;
     if (object == NULL)
         return ENOMEM;
     object->queue_mutex = pte_os_mutex_create("pthread-cond", 0, 0);
@@ -105,7 +106,7 @@ static int pte_cond_create_object(clockid_t clock_id,
         int error = pte_map_mutex_error(object->queue_mutex, 0);
 
         free(object);
-        return error;
+        return error != 0 ? error : EIO;
     }
     object->magic = PTE_COND_MAGIC;
     atomic_init(&object->references, 1U);

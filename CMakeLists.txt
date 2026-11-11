@@ -65,6 +65,22 @@ target_compile_features(vita-pthread-abi-cpp PRIVATE cxx_std_17)
 target_compile_options(vita-pthread-abi-cpp PRIVATE -nostdinc)
 pte_enable_warnings(vita-pthread-abi-cpp)
 
+add_library(vita-pthread-abi-predefined OBJECT
+    tests/abi/header_predefined.c
+)
+set_target_properties(vita-pthread-abi-predefined PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED YES
+    C_EXTENSIONS NO
+)
+target_include_directories(vita-pthread-abi-predefined BEFORE PRIVATE
+    tests/abi/freestanding
+    include
+)
+target_compile_features(vita-pthread-abi-predefined PRIVATE c_std_11)
+target_compile_options(vita-pthread-abi-predefined PRIVATE -nostdinc)
+pte_enable_warnings(vita-pthread-abi-predefined)
+
 function(pte_configure_vita_stub target)
     target_include_directories(${target} BEFORE PRIVATE
         tests/vita/stub/include

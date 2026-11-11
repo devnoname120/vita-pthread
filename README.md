@@ -43,6 +43,17 @@ This produces `libpthread.a`, `vita-pthread-tests.self`, and
 `vita-pthread-tests.vpk`. The device runner prints a phase number before each
 high-risk test and uses a direct-SCE watchdog to terminate a softlocked phase.
 
+For a reproducible build without a host VitaSDK installation, use the pinned
+official image:
+
+```sh
+./tools/verify-official-vitasdk.sh
+```
+
+The script records its image digest in source and rebuilds the archive, SELF,
+and VPK from a fresh CMake configuration. Set `PTE_VITASDK_IMAGE` only when
+deliberately validating another official image.
+
 ## Integration
 
 Install into a staging prefix before replacing an existing VitaSDK pthread

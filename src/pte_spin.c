@@ -33,6 +33,7 @@ static int pte_spin_create_object(struct pte_spin **result)
 {
     struct pte_spin *object = calloc(1, sizeof(*object));
 
+    *result = NULL;
     if (object == NULL)
         return ENOMEM;
     object->magic = PTE_SPIN_MAGIC;
