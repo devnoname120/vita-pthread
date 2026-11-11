@@ -9,6 +9,34 @@ set(PTE_SANITIZE "" CACHE STRING "Comma-separated sanitizers")
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(VitaPthreadWarnings)
 
+add_library(vita-pthread-abi-c OBJECT tests/abi/header_c.c)
+set_target_properties(vita-pthread-abi-c PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED YES
+    C_EXTENSIONS NO
+)
+target_include_directories(vita-pthread-abi-c BEFORE PRIVATE
+    tests/abi/freestanding
+    include
+)
+target_compile_features(vita-pthread-abi-c PRIVATE c_std_11)
+target_compile_options(vita-pthread-abi-c PRIVATE -nostdinc)
+pte_enable_warnings(vita-pthread-abi-c)
+
+add_library(vita-pthread-abi-cpp OBJECT tests/abi/header_cpp.cpp)
+set_target_properties(vita-pthread-abi-cpp PROPERTIES
+    CXX_STANDARD 17
+    CXX_STANDARD_REQUIRED YES
+    CXX_EXTENSIONS NO
+)
+target_include_directories(vita-pthread-abi-cpp BEFORE PRIVATE
+    tests/abi/freestanding
+    include
+)
+target_compile_features(vita-pthread-abi-cpp PRIVATE cxx_std_17)
+target_compile_options(vita-pthread-abi-cpp PRIVATE -nostdinc)
+pte_enable_warnings(vita-pthread-abi-cpp)
+
 if(PTE_BUILD_TESTS)
     enable_testing()
 

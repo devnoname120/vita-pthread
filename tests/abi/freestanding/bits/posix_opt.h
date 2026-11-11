@@ -1,0 +1,7 @@
+#ifndef PTE_ABI_BITS_POSIX_OPT_H
+#define PTE_ABI_BITS_POSIX_OPT_H
+
+#define _POSIX_MONOTONIC_CLOCK 200112L
+#define _POSIX_TIMERS 1
+
+#endif

@@ -7,7 +7,7 @@ function(pte_enable_warnings target)
             -Werror
             -Wpedantic
             -Wshadow
-            -Wstrict-prototypes
+            $<$<COMPILE_LANGUAGE:C>:-Wstrict-prototypes>
         )
     elseif(MSVC)
         target_compile_options(${target} PRIVATE /W4 /WX)
