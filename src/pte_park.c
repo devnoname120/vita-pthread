@@ -62,7 +62,7 @@ int pte_park_prepare(struct pte_waiter *waiter, struct pte_thread *thread,
 }
 
 int pte_park_wait(struct pte_waiter *waiter, enum pte_os_clock clock_id,
-                  const struct timespec *absolute, int cancellation_point)
+                  const struct timespec *absolute, int cancel_mode)
 {
     uint32_t event_result;
 
@@ -73,8 +73,11 @@ int pte_park_wait(struct pte_waiter *waiter, enum pte_os_clock clock_id,
         uint32_t *timeout = NULL;
         int result;
 
-        if (cancellation_point != 0)
+        if (cancel_mode == PTE_PARK_CANCEL_DELIVER)
             PTE_API(pthread_testcancel)();
+        else if (cancel_mode == PTE_PARK_CANCEL_RETURN &&
+                 pte_cancel_pending_enabled(waiter->thread) != 0)
+            return ECANCELED;
         if (absolute != NULL) {
             uint64_t remaining;
 
@@ -98,8 +101,12 @@ int pte_park_wait(struct pte_waiter *waiter, enum pte_os_clock clock_id,
         if (result != PTE_OS_OK)
             return pte_map_wait_error(result);
         if ((event_result & PTE_PARK_CANCEL) != 0U &&
-            cancellation_point != 0)
-            PTE_API(pthread_testcancel)();
+            cancel_mode != PTE_PARK_CANCEL_IGNORE) {
+            if (cancel_mode == PTE_PARK_CANCEL_DELIVER)
+                PTE_API(pthread_testcancel)();
+            else if (pte_cancel_pending_enabled(waiter->thread) != 0)
+                return ECANCELED;
+        }
         if ((event_result & PTE_PARK_WAKE) != 0U &&
             waiter->state == PTE_WAITER_GRANTED)
             return waiter->result;

@@ -1,38 +1,60 @@
 #include "test.h"
 
+#include <stdio.h>
+#include <string.h>
+
 int test_foundation_suite(void);
 int test_backend_suite(void);
 int test_cancel_suite(void);
+int test_cond_suite(void);
 int test_mutex_suite(void);
 int test_registry_suite(void);
 int test_thread_suite(void);
 int test_time_suite(void);
 
-int main(void)
+struct test_suite {
+    const char *name;
+    int (*run)(void);
+};
+
+static const struct test_suite test_suites[] = {
+    {"foundation", test_foundation_suite},
+    {"backend", test_backend_suite},
+    {"registry", test_registry_suite},
+    {"thread", test_thread_suite},
+    {"cancel", test_cancel_suite},
+    {"mutex", test_mutex_suite},
+    {"cond", test_cond_suite},
+    {"time", test_time_suite},
+};
+
+static int run_all_suites(void)
 {
-    int result = test_foundation_suite();
-    if (result != 0)
-        return result;
+    size_t index;
 
-    result = test_backend_suite();
-    if (result != 0)
-        return result;
+    for (index = 0; index < sizeof(test_suites) / sizeof(test_suites[0]);
+         ++index) {
+        int result = test_suites[index].run();
 
-    result = test_registry_suite();
-    if (result != 0)
-        return result;
+        if (result != 0)
+            return result;
+    }
+    return 0;
+}
 
-    result = test_thread_suite();
-    if (result != 0)
-        return result;
+int main(int argc, char **argv)
+{
+    size_t index;
 
-    result = test_cancel_suite();
-    if (result != 0)
-        return result;
-
-    result = test_mutex_suite();
-    if (result != 0)
-        return result;
-
-    return test_time_suite();
+    if (argc == 1)
+        return run_all_suites();
+    if (argc == 2) {
+        for (index = 0; index < sizeof(test_suites) / sizeof(test_suites[0]);
+             ++index) {
+            if (strcmp(argv[1], test_suites[index].name) == 0)
+                return test_suites[index].run();
+        }
+    }
+    fprintf(stderr, "usage: %s [suite]\n", argv[0]);
+    return 2;
 }

@@ -66,6 +66,8 @@ enum {
     ((pte_pthread_mutex_t)(intptr_t)-2)
 #define PTE_PTHREAD_ERRORCHECK_MUTEX_INITIALIZER \
     ((pte_pthread_mutex_t)(intptr_t)-3)
+#define PTE_PTHREAD_COND_INITIALIZER \
+    ((pte_pthread_cond_t)(intptr_t)-1)
 
 struct pte_sched_param {
     int sched_priority;
@@ -149,6 +151,28 @@ int PTE_API(pthread_mutex_trylock)(pte_pthread_mutex_t *mutex);
 int PTE_API(pthread_mutex_timedlock)(pte_pthread_mutex_t *mutex,
                                      const struct timespec *absolute);
 int PTE_API(pthread_mutex_unlock)(pte_pthread_mutex_t *mutex);
+
+int PTE_API(pthread_condattr_init)(pte_pthread_condattr_t *attr);
+int PTE_API(pthread_condattr_destroy)(pte_pthread_condattr_t *attr);
+int PTE_API(pthread_condattr_getpshared)(
+    const pte_pthread_condattr_t *attr, int *pshared);
+int PTE_API(pthread_condattr_setpshared)(pte_pthread_condattr_t *attr,
+                                         int pshared);
+int PTE_API(pthread_condattr_getclock)(const pte_pthread_condattr_t *attr,
+                                       clockid_t *clock_id);
+int PTE_API(pthread_condattr_setclock)(pte_pthread_condattr_t *attr,
+                                       clockid_t clock_id);
+
+int PTE_API(pthread_cond_init)(pte_pthread_cond_t *cond,
+                               const pte_pthread_condattr_t *attr);
+int PTE_API(pthread_cond_destroy)(pte_pthread_cond_t *cond);
+int PTE_API(pthread_cond_wait)(pte_pthread_cond_t *cond,
+                               pte_pthread_mutex_t *mutex);
+int PTE_API(pthread_cond_timedwait)(pte_pthread_cond_t *cond,
+                                    pte_pthread_mutex_t *mutex,
+                                    const struct timespec *absolute);
+int PTE_API(pthread_cond_signal)(pte_pthread_cond_t *cond);
+int PTE_API(pthread_cond_broadcast)(pte_pthread_cond_t *cond);
 
 pte_pthread_t PTE_API(pthread_self)(void);
 

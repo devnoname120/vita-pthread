@@ -15,6 +15,18 @@ static void pte_cancel_unlock(struct pte_thread *record)
     (void)pte_os_mutex_unlock(record->state_mutex, 1);
 }
 
+int pte_cancel_pending_enabled(struct pte_thread *record)
+{
+    int pending;
+
+    if (record == NULL || pte_cancel_lock(record) != 0)
+        return 0;
+    pending = record->cancel_state == PTE_PTHREAD_CANCEL_ENABLE &&
+              record->cancel_pending != 0;
+    pte_cancel_unlock(record);
+    return pending;
+}
+
 void pte_push_cleanup(pte_cleanup_t *cleanup,
                       pte_cleanup_callback_t routine, void *arg)
 {
@@ -142,11 +154,9 @@ void PTE_API(pthread_testcancel)(void)
     struct pte_thread *record = pte_thread_current_record();
     int deliver;
 
-    if (record == NULL || pte_cancel_lock(record) != 0)
+    if (record == NULL)
         return;
-    deliver = record->cancel_state == PTE_PTHREAD_CANCEL_ENABLE &&
-              record->cancel_pending != 0;
-    pte_cancel_unlock(record);
+    deliver = pte_cancel_pending_enabled(record);
     if (deliver != 0)
         pte_cancel_deliver(record);
 }

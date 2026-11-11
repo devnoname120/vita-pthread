@@ -28,10 +28,18 @@ enum pte_waiter_state {
     PTE_WAITER_GRANTED
 };
 
+enum pte_park_cancel_mode {
+    PTE_PARK_CANCEL_IGNORE,
+    PTE_PARK_CANCEL_DELIVER,
+    PTE_PARK_CANCEL_RETURN
+};
+
 enum {
     PTE_ATTR_MAGIC = 0x43545452U,
     PTE_MUTEX_ATTR_MAGIC = 0x4d415454U,
     PTE_MUTEX_MAGIC = 0x4d555458U,
+    PTE_COND_ATTR_MAGIC = 0x43415454U,
+    PTE_COND_MAGIC = 0x434f4e44U,
     PTE_PARK_WAKE = 0x00000001U,
     PTE_PARK_CANCEL = 0x00000002U
 };
@@ -79,6 +87,23 @@ struct pte_mutex {
     atomic_uint_fast64_t ownership;
 };
 
+struct pte_cond_attr {
+    uint32_t magic;
+    int pshared;
+    clockid_t clock_id;
+};
+
+struct pte_cond {
+    uint32_t magic;
+    atomic_uint references;
+    atomic_int removed;
+    pte_os_uid_t queue_mutex;
+    struct pte_wait_queue waiters;
+    size_t waiter_count;
+    struct pte_mutex *bound_mutex;
+    enum pte_os_clock clock_id;
+};
+
 struct pte_thread {
     atomic_uint references;
     atomic_int removed;
@@ -119,9 +144,14 @@ int pte_attr_copy(const pte_pthread_attr_t *attr, struct pte_attr *result);
 int pte_mutex_acquire(pte_pthread_mutex_t *mutex,
                       struct pte_mutex **object);
 void pte_mutex_release(struct pte_mutex *object);
+int pte_mutex_wait_validate(pte_pthread_mutex_t *mutex,
+                            struct pte_mutex **object);
+int pte_mutex_wait_unlock(struct pte_mutex *object);
 int pte_mutex_wait_release(pte_pthread_mutex_t *mutex,
                            struct pte_mutex **object);
 int pte_mutex_wait_reacquire(struct pte_mutex *object);
+
+size_t pte_cond_waiter_count(pte_pthread_cond_t *cond);
 
 struct pte_thread *pte_thread_record_create(pte_os_uid_t os_thread,
                                             int adopted);
@@ -141,10 +171,11 @@ struct pte_waiter *pte_wait_queue_pop(struct pte_wait_queue *queue);
 int pte_park_prepare(struct pte_waiter *waiter, struct pte_thread *thread,
                      void *owner);
 int pte_park_wait(struct pte_waiter *waiter, enum pte_os_clock clock_id,
-                  const struct timespec *absolute, int cancellation_point);
+                  const struct timespec *absolute, int cancel_mode);
 int pte_park_wake(struct pte_waiter *waiter, int result);
 
 void pte_cleanup_run_all(struct pte_thread *record);
+int pte_cancel_pending_enabled(struct pte_thread *record);
 _Noreturn void pte_cancel_deliver(struct pte_thread *record);
 
 int pte_timespec_validate(const struct timespec *value);

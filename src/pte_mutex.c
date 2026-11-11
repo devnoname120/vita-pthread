@@ -498,8 +498,8 @@ int PTE_API(pthread_mutex_unlock)(pte_pthread_mutex_t *mutex)
     return error;
 }
 
-int pte_mutex_wait_release(pte_pthread_mutex_t *mutex,
-                           struct pte_mutex **result)
+int pte_mutex_wait_validate(pte_pthread_mutex_t *mutex,
+                            struct pte_mutex **result)
 {
     struct pte_mutex *object;
     pte_os_uid_t current;
@@ -528,7 +528,27 @@ int pte_mutex_wait_release(pte_pthread_mutex_t *mutex,
         pte_mutex_release(object);
         return EINVAL;
     }
-    error = pte_mutex_record_unlock(object);
+    *result = object;
+    return 0;
+}
+
+int pte_mutex_wait_unlock(struct pte_mutex *object)
+{
+    if (object == NULL || object->magic != PTE_MUTEX_MAGIC ||
+        atomic_load_explicit(&object->removed, memory_order_acquire) != 0)
+        return EINVAL;
+    return pte_mutex_record_unlock(object);
+}
+
+int pte_mutex_wait_release(pte_pthread_mutex_t *mutex,
+                           struct pte_mutex **result)
+{
+    struct pte_mutex *object;
+    int error = pte_mutex_wait_validate(mutex, &object);
+
+    if (error != 0)
+        return error;
+    error = pte_mutex_wait_unlock(object);
     if (error != 0) {
         pte_mutex_release(object);
         return error;
