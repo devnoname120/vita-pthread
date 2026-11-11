@@ -23,6 +23,14 @@ typedef struct pte_barrier_attr *pte_pthread_barrierattr_t;
 typedef struct pte_spin *pte_pthread_spinlock_t;
 typedef struct pte_key *pte_pthread_key_t;
 typedef struct pte_sem *pte_sem_t;
+typedef struct pte_cleanup pte_cleanup_t;
+typedef void (*pte_cleanup_callback_t)(void *);
+
+struct pte_cleanup {
+    pte_cleanup_callback_t routine;
+    void *arg;
+    struct pte_cleanup *prev;
+};
 
 enum {
     PTE_PTHREAD_SCOPE_PROCESS = 0,
@@ -31,6 +39,10 @@ enum {
     PTE_PTHREAD_EXPLICIT_SCHED = 2,
     PTE_PTHREAD_CREATE_DETACHED = 0,
     PTE_PTHREAD_CREATE_JOINABLE = 1,
+    PTE_PTHREAD_CANCEL_ASYNCHRONOUS = 0,
+    PTE_PTHREAD_CANCEL_DEFERRED = 1,
+    PTE_PTHREAD_CANCEL_ENABLE = 0,
+    PTE_PTHREAD_CANCEL_DISABLE = 1,
     PTE_SCHED_OTHER = 0,
     PTE_SCHED_FIFO = 1,
     PTE_SCHED_RR = 2,
@@ -39,6 +51,8 @@ enum {
     PTE_PTHREAD_PRIORITY_DEFAULT = 160,
     PTE_PTHREAD_STACK_MIN = 32 * 1024
 };
+
+#define PTE_PTHREAD_CANCELED ((void *)(intptr_t)-1)
 
 struct pte_sched_param {
     int sched_priority;
@@ -90,6 +104,14 @@ int PTE_API(pthread_join)(pte_pthread_t thread, void **value_ptr);
 int PTE_API(pthread_detach)(pte_pthread_t thread);
 int PTE_API(pthread_equal)(pte_pthread_t first, pte_pthread_t second);
 _Noreturn void PTE_API(pthread_exit)(void *value_ptr);
+int PTE_API(pthread_cancel)(pte_pthread_t thread);
+int PTE_API(pthread_setcancelstate)(int state, int *old_state);
+int PTE_API(pthread_setcanceltype)(int type, int *old_type);
+void PTE_API(pthread_testcancel)(void);
+
+void pte_push_cleanup(pte_cleanup_t *cleanup,
+                      pte_cleanup_callback_t routine, void *arg);
+pte_cleanup_t *pte_pop_cleanup(int execute);
 
 pte_pthread_t PTE_API(pthread_self)(void);
 

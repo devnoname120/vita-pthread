@@ -16,9 +16,38 @@ enum pte_thread_lifecycle {
     PTE_THREAD_EXITED
 };
 
+enum pte_unwind_reason {
+    PTE_UNWIND_NORMAL,
+    PTE_UNWIND_EXIT,
+    PTE_UNWIND_CANCEL
+};
+
+enum pte_waiter_state {
+    PTE_WAITER_IDLE,
+    PTE_WAITER_QUEUED,
+    PTE_WAITER_GRANTED
+};
+
 enum {
     PTE_ATTR_MAGIC = 0x43545452U,
-    PTE_THREAD_EVENT_EXITED = 0x00000001U
+    PTE_PARK_WAKE = 0x00000001U,
+    PTE_PARK_CANCEL = 0x00000002U
+};
+
+struct pte_thread;
+
+struct pte_waiter {
+    struct pte_waiter *previous;
+    struct pte_waiter *next;
+    struct pte_thread *thread;
+    void *owner;
+    int state;
+    int result;
+};
+
+struct pte_wait_queue {
+    struct pte_waiter *head;
+    struct pte_waiter *tail;
 };
 
 struct pte_attr {
@@ -48,9 +77,15 @@ struct pte_thread {
     int sched_priority;
     int affinity;
     int unwind_ready;
+    int unwind_reason;
+    int cancel_state;
+    int cancel_type;
+    int cancel_pending;
     void *result;
     void *(*start_routine)(void *);
     void *start_argument;
+    pte_cleanup_t *cleanup_stack;
+    struct pte_wait_queue join_waiters;
     jmp_buf unwind;
     struct pte_os_thread_info identity;
 };
@@ -72,6 +107,20 @@ int pte_registry_lookup(pte_pthread_t token, struct pte_thread **record);
 int pte_registry_reap_token(pte_pthread_t token);
 size_t pte_registry_live_count(void);
 struct pte_thread *pte_thread_current_record(void);
+
+void pte_wait_queue_append(struct pte_wait_queue *queue,
+                           struct pte_waiter *waiter);
+void pte_wait_queue_remove(struct pte_wait_queue *queue,
+                           struct pte_waiter *waiter);
+struct pte_waiter *pte_wait_queue_pop(struct pte_wait_queue *queue);
+int pte_park_prepare(struct pte_waiter *waiter, struct pte_thread *thread,
+                     void *owner);
+int pte_park_wait(struct pte_waiter *waiter, enum pte_os_clock clock_id,
+                  const struct timespec *absolute, int cancellation_point);
+int pte_park_wake(struct pte_waiter *waiter, int result);
+
+void pte_cleanup_run_all(struct pte_thread *record);
+_Noreturn void pte_cancel_deliver(struct pte_thread *record);
 
 int pte_timespec_validate(const struct timespec *value);
 int pte_timespec_to_us_ceil(const struct timespec *value, uint64_t *result);

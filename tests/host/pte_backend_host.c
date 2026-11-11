@@ -72,9 +72,14 @@ struct host_rwlock {
 };
 
 static pthread_mutex_t host_objects_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t host_event_wait_hook_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t host_event_wait_hook_condition = PTHREAD_COND_INITIALIZER;
 static struct host_object *host_objects;
 static atomic_int_least32_t host_next_uid = 1;
 static atomic_int host_fail_thread_start;
+static int host_event_wait_hook_armed;
+static int host_event_wait_hook_paused;
+static int host_event_wait_hook_released;
 static _Thread_local struct host_thread *host_current_thread;
 static _Thread_local void *host_thread_cache;
 static _Thread_local int host_exit_status;
@@ -795,6 +800,18 @@ int pte_os_event_wait(pte_os_uid_t event_id, uint32_t bits, unsigned mode,
 
     if (event == NULL)
         return PTE_OS_ERROR_NOT_FOUND;
+    pthread_mutex_lock(&host_event_wait_hook_lock);
+    if (host_event_wait_hook_armed != 0) {
+        host_event_wait_hook_armed = 0;
+        host_event_wait_hook_paused = 1;
+        pthread_cond_broadcast(&host_event_wait_hook_condition);
+        while (host_event_wait_hook_released == 0)
+            pthread_cond_wait(&host_event_wait_hook_condition,
+                              &host_event_wait_hook_lock);
+        host_event_wait_hook_paused = 0;
+        host_event_wait_hook_released = 0;
+    }
+    pthread_mutex_unlock(&host_event_wait_hook_lock);
     pthread_mutex_lock(&event->lock);
     ++event->waiters;
     while (!host_event_matches(event, bits, mode)) {
@@ -1033,4 +1050,31 @@ size_t pte_host_object_count(void)
         ++count;
     pthread_mutex_unlock(&host_objects_lock);
     return count;
+}
+
+void pte_host_pause_next_event_wait(void)
+{
+    pthread_mutex_lock(&host_event_wait_hook_lock);
+    host_event_wait_hook_armed = 1;
+    host_event_wait_hook_paused = 0;
+    host_event_wait_hook_released = 0;
+    pthread_mutex_unlock(&host_event_wait_hook_lock);
+}
+
+int pte_host_event_wait_is_paused(void)
+{
+    int paused;
+
+    pthread_mutex_lock(&host_event_wait_hook_lock);
+    paused = host_event_wait_hook_paused;
+    pthread_mutex_unlock(&host_event_wait_hook_lock);
+    return paused;
+}
+
+void pte_host_release_event_wait(void)
+{
+    pthread_mutex_lock(&host_event_wait_hook_lock);
+    host_event_wait_hook_released = 1;
+    pthread_cond_broadcast(&host_event_wait_hook_condition);
+    pthread_mutex_unlock(&host_event_wait_hook_lock);
 }

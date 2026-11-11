@@ -88,6 +88,9 @@ struct pte_thread *pte_thread_record_create(pte_os_uid_t os_thread,
     record->detached = adopted != 0;
     record->sched_policy = PTE_SCHED_OTHER;
     record->sched_priority = PTE_PTHREAD_PRIORITY_DEFAULT;
+    record->cancel_state = PTE_PTHREAD_CANCEL_ENABLE;
+    record->cancel_type = PTE_PTHREAD_CANCEL_DEFERRED;
+    record->unwind_reason = PTE_UNWIND_NORMAL;
 
     record->state_mutex = pte_os_mutex_create("pte-thread", 0, 0);
     if (record->state_mutex < 0) {
