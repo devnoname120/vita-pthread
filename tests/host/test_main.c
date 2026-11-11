@@ -9,6 +9,7 @@ int test_cancel_suite(void);
 int test_cond_suite(void);
 int test_mutex_suite(void);
 int test_registry_suite(void);
+int test_rwlock_suite(void);
 int test_sem_race_stress(void);
 int test_sem_suite(void);
 int test_thread_suite(void);
@@ -27,6 +28,7 @@ static const struct test_suite test_suites[] = {
     {"cancel", test_cancel_suite},
     {"mutex", test_mutex_suite},
     {"cond", test_cond_suite},
+    {"rwlock", test_rwlock_suite},
     {"sem", test_sem_suite},
     {"time", test_time_suite},
 };

@@ -5,6 +5,8 @@
 
 void pte_host_fail_next_thread_start(int error);
 void pte_host_fail_next_event_set(int error);
+void pte_host_reset_yield_count(void);
+unsigned pte_host_yield_count(void);
 size_t pte_host_object_count(void);
 void pte_host_pause_next_event_wait(void);
 int pte_host_event_wait_is_paused(void);

@@ -70,6 +70,10 @@ enum {
     ((pte_pthread_mutex_t)(intptr_t)-3)
 #define PTE_PTHREAD_COND_INITIALIZER \
     ((pte_pthread_cond_t)(intptr_t)-1)
+#define PTE_PTHREAD_RWLOCK_INITIALIZER \
+    ((pte_pthread_rwlock_t)(intptr_t)-1)
+#define PTE_PTHREAD_SPINLOCK_INITIALIZER \
+    ((pte_pthread_spinlock_t)(intptr_t)-1)
 
 struct pte_sched_param {
     int sched_priority;
@@ -175,6 +179,31 @@ int PTE_API(pthread_cond_timedwait)(pte_pthread_cond_t *cond,
                                     const struct timespec *absolute);
 int PTE_API(pthread_cond_signal)(pte_pthread_cond_t *cond);
 int PTE_API(pthread_cond_broadcast)(pte_pthread_cond_t *cond);
+
+int PTE_API(pthread_rwlockattr_init)(pte_pthread_rwlockattr_t *attr);
+int PTE_API(pthread_rwlockattr_destroy)(pte_pthread_rwlockattr_t *attr);
+int PTE_API(pthread_rwlockattr_getpshared)(
+    const pte_pthread_rwlockattr_t *attr, int *pshared);
+int PTE_API(pthread_rwlockattr_setpshared)(
+    pte_pthread_rwlockattr_t *attr, int pshared);
+int PTE_API(pthread_rwlock_init)(pte_pthread_rwlock_t *rwlock,
+                                 const pte_pthread_rwlockattr_t *attr);
+int PTE_API(pthread_rwlock_destroy)(pte_pthread_rwlock_t *rwlock);
+int PTE_API(pthread_rwlock_rdlock)(pte_pthread_rwlock_t *rwlock);
+int PTE_API(pthread_rwlock_tryrdlock)(pte_pthread_rwlock_t *rwlock);
+int PTE_API(pthread_rwlock_timedrdlock)(
+    pte_pthread_rwlock_t *rwlock, const struct timespec *absolute);
+int PTE_API(pthread_rwlock_wrlock)(pte_pthread_rwlock_t *rwlock);
+int PTE_API(pthread_rwlock_trywrlock)(pte_pthread_rwlock_t *rwlock);
+int PTE_API(pthread_rwlock_timedwrlock)(
+    pte_pthread_rwlock_t *rwlock, const struct timespec *absolute);
+int PTE_API(pthread_rwlock_unlock)(pte_pthread_rwlock_t *rwlock);
+
+int PTE_API(pthread_spin_init)(pte_pthread_spinlock_t *spin, int pshared);
+int PTE_API(pthread_spin_destroy)(pte_pthread_spinlock_t *spin);
+int PTE_API(pthread_spin_lock)(pte_pthread_spinlock_t *spin);
+int PTE_API(pthread_spin_trylock)(pte_pthread_spinlock_t *spin);
+int PTE_API(pthread_spin_unlock)(pte_pthread_spinlock_t *spin);
 
 int PTE_API(sem_init)(pte_sem_t *sem, int pshared, unsigned int value);
 int PTE_API(sem_destroy)(pte_sem_t *sem);

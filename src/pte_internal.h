@@ -41,6 +41,9 @@ enum {
     PTE_COND_ATTR_MAGIC = 0x43415454U,
     PTE_COND_MAGIC = 0x434f4e44U,
     PTE_SEM_MAGIC = 0x53454d41U,
+    PTE_RWLOCK_ATTR_MAGIC = 0x52415454U,
+    PTE_RWLOCK_MAGIC = 0x52574c4bU,
+    PTE_SPIN_MAGIC = 0x5350494eU,
     PTE_PARK_WAKE = 0x00000001U,
     PTE_PARK_CANCEL = 0x00000002U
 };
@@ -113,6 +116,35 @@ struct pte_sem {
     struct pte_wait_queue waiters;
     size_t queued_count;
     unsigned int value;
+};
+
+struct pte_rwlock_attr {
+    uint32_t magic;
+    int pshared;
+};
+
+struct pte_rwlock_reader {
+    struct pte_rwlock_reader *next;
+    pte_os_uid_t thread;
+    unsigned int depth;
+};
+
+struct pte_rwlock {
+    uint32_t magic;
+    atomic_uint references;
+    atomic_int removed;
+    pte_os_uid_t native;
+    pte_os_uid_t readers_mutex;
+    struct pte_rwlock_reader *readers;
+    atomic_int write_owner;
+    atomic_uint write_depth;
+};
+
+struct pte_spin {
+    uint32_t magic;
+    atomic_uint references;
+    atomic_int removed;
+    atomic_int owner;
 };
 
 struct pte_thread {

@@ -78,6 +78,7 @@ static struct host_object *host_objects;
 static atomic_int_least32_t host_next_uid = 1;
 static atomic_int host_fail_thread_start;
 static atomic_int host_fail_event_set;
+static atomic_uint host_yield_count;
 static int host_event_wait_hook_armed;
 static int host_event_wait_hook_paused;
 static int host_event_wait_hook_released;
@@ -1036,6 +1037,8 @@ int pte_os_delay_us(uint32_t delay_us)
 
 int pte_os_yield(void)
 {
+    (void)atomic_fetch_add_explicit(&host_yield_count, 1U,
+                                    memory_order_relaxed);
     return sched_yield() == 0 ? PTE_OS_OK : PTE_OS_ERROR_GENERIC;
 }
 
@@ -1047,6 +1050,16 @@ void pte_host_fail_next_thread_start(int error)
 void pte_host_fail_next_event_set(int error)
 {
     atomic_store_explicit(&host_fail_event_set, error, memory_order_release);
+}
+
+void pte_host_reset_yield_count(void)
+{
+    atomic_store_explicit(&host_yield_count, 0U, memory_order_release);
+}
+
+unsigned pte_host_yield_count(void)
+{
+    return atomic_load_explicit(&host_yield_count, memory_order_acquire);
 }
 
 size_t pte_host_object_count(void)
