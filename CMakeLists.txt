@@ -28,6 +28,7 @@ if(PTE_BUILD_TESTS)
         src/pte_spin.c
         src/pte_thread.c
         src/pte_time.c
+        src/pte_tsd.c
         tests/host/pte_backend_host.c
         tests/host/test_backend.c
         tests/host/test_barrier.c
@@ -42,6 +43,7 @@ if(PTE_BUILD_TESTS)
         tests/host/test_sem.c
         tests/host/test_thread.c
         tests/host/test_time.c
+        tests/host/test_tsd.c
     )
     target_include_directories(vita-pthread-tests PRIVATE src tests/host)
     target_compile_features(vita-pthread-tests PRIVATE c_std_11)

@@ -46,6 +46,7 @@ enum {
     PTE_SPIN_MAGIC = 0x5350494eU,
     PTE_BARRIER_ATTR_MAGIC = 0x42415454U,
     PTE_BARRIER_MAGIC = 0x42415252U,
+    PTE_KEY_MAGIC = 0x4b455931U,
     PTE_PARK_WAKE = 0x00000001U,
     PTE_PARK_CANCEL = 0x00000002U
 };
@@ -166,6 +167,20 @@ struct pte_barrier {
     uint64_t generation;
 };
 
+struct pte_key {
+    uint32_t magic;
+    unsigned int id;
+    int active;
+    void (*destructor)(void *);
+};
+
+struct pte_tsd_assoc {
+    struct pte_tsd_assoc *next;
+    struct pte_key *key;
+    void *value;
+    void (*pending_destructor)(void *);
+};
+
 struct pte_thread {
     atomic_uint references;
     atomic_int removed;
@@ -189,6 +204,7 @@ struct pte_thread {
     void *(*start_routine)(void *);
     void *start_argument;
     pte_cleanup_t *cleanup_stack;
+    struct pte_tsd_assoc *tsd;
     struct pte_wait_queue join_waiters;
     jmp_buf unwind;
     struct pte_os_thread_info identity;
@@ -241,6 +257,8 @@ int pte_park_wake(struct pte_waiter *waiter, int result);
 void pte_cleanup_run_all(struct pte_thread *record);
 int pte_cancel_pending_enabled(struct pte_thread *record);
 _Noreturn void pte_cancel_deliver(struct pte_thread *record);
+void pte_tsd_run_destructors(struct pte_thread *record);
+void pte_tsd_discard(struct pte_thread *record);
 
 int pte_timespec_validate(const struct timespec *value);
 int pte_timespec_to_us_ceil(const struct timespec *value, uint64_t *result);

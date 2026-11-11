@@ -77,6 +77,7 @@ _Noreturn void pte_cancel_deliver(struct pte_thread *record)
     if (record->adopted == 0 && record->unwind_ready != 0)
         longjmp(record->unwind, 1);
 
+    pte_tsd_run_destructors(record);
     atomic_store_explicit(&record->lifecycle, PTE_THREAD_EXITED,
                           memory_order_release);
     pte_os_thread_cache_set(NULL);

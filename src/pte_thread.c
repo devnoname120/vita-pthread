@@ -61,10 +61,15 @@ static int pte_thread_finalize(struct pte_thread *record)
     struct pte_waiter *joiner;
     int detached;
 
+    if (pte_thread_lock(record) != 0)
+        return EIO;
+    record->cancel_state = PTE_PTHREAD_CANCEL_DISABLE;
+    pte_thread_unlock(record);
     if (record->unwind_reason == PTE_UNWIND_NORMAL)
         record->cleanup_stack = NULL;
     else
         pte_cleanup_run_all(record);
+    pte_tsd_run_destructors(record);
     if (pte_thread_lock(record) != 0)
         return EIO;
     atomic_store_explicit(&record->lifecycle, PTE_THREAD_EXITED,
@@ -368,6 +373,7 @@ _Noreturn void PTE_API(pthread_exit)(void *value_ptr)
         record->unwind_reason = PTE_UNWIND_EXIT;
         record->cancel_state = PTE_PTHREAD_CANCEL_DISABLE;
         pte_cleanup_run_all(record);
+        pte_tsd_run_destructors(record);
         atomic_store_explicit(&record->lifecycle, PTE_THREAD_EXITED,
                               memory_order_release);
         pte_os_thread_cache_set(NULL);

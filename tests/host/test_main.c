@@ -16,6 +16,7 @@ int test_sem_race_stress(void);
 int test_sem_suite(void);
 int test_thread_suite(void);
 int test_time_suite(void);
+int test_tsd_suite(void);
 
 struct test_suite {
     const char *name;
@@ -34,6 +35,7 @@ static const struct test_suite test_suites[] = {
     {"sem", test_sem_suite},
     {"barrier", test_barrier_suite},
     {"once", test_once_suite},
+    {"tsd", test_tsd_suite},
     {"time", test_time_suite},
 };
 

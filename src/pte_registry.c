@@ -61,6 +61,7 @@ static int pte_decode_token(pte_pthread_t token, size_t *slot,
 
 static void pte_thread_record_destroy(struct pte_thread *record)
 {
+    pte_tsd_discard(record);
     if (record->park_event > 0)
         (void)pte_os_event_delete(record->park_event);
     if (record->state_mutex > 0)

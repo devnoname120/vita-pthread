@@ -66,6 +66,8 @@ enum {
     PTE_PTHREAD_PRIORITY_DEFAULT = 160,
     PTE_PTHREAD_STACK_MIN = 32 * 1024,
     PTE_PTHREAD_BARRIER_SERIAL_THREAD = -1,
+    PTE_PTHREAD_DESTRUCTOR_ITERATIONS = 4,
+    PTE_PTHREAD_KEYS_MAX = 128,
     PTE_SEM_VALUE_MAX = 32767
 };
 
@@ -140,6 +142,12 @@ int PTE_API(pthread_setcanceltype)(int type, int *old_type);
 void PTE_API(pthread_testcancel)(void);
 int PTE_API(pthread_once)(pte_pthread_once_t *once_control,
                           void (*init_routine)(void));
+int PTE_API(pthread_key_create)(pte_pthread_key_t *key,
+                                void (*destructor)(void *));
+int PTE_API(pthread_key_delete)(pte_pthread_key_t key);
+int PTE_API(pthread_setspecific)(pte_pthread_key_t key,
+                                 const void *value);
+void *PTE_API(pthread_getspecific)(pte_pthread_key_t key);
 
 void pte_push_cleanup(pte_cleanup_t *cleanup,
                       pte_cleanup_callback_t routine, void *arg);
