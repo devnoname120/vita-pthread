@@ -5,9 +5,11 @@
 
 int test_foundation_suite(void);
 int test_backend_suite(void);
+int test_barrier_suite(void);
 int test_cancel_suite(void);
 int test_cond_suite(void);
 int test_mutex_suite(void);
+int test_once_suite(void);
 int test_registry_suite(void);
 int test_rwlock_suite(void);
 int test_sem_race_stress(void);
@@ -30,6 +32,8 @@ static const struct test_suite test_suites[] = {
     {"cond", test_cond_suite},
     {"rwlock", test_rwlock_suite},
     {"sem", test_sem_suite},
+    {"barrier", test_barrier_suite},
+    {"once", test_once_suite},
     {"time", test_time_suite},
 };
 

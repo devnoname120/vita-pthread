@@ -44,6 +44,8 @@ enum {
     PTE_RWLOCK_ATTR_MAGIC = 0x52415454U,
     PTE_RWLOCK_MAGIC = 0x52574c4bU,
     PTE_SPIN_MAGIC = 0x5350494eU,
+    PTE_BARRIER_ATTR_MAGIC = 0x42415454U,
+    PTE_BARRIER_MAGIC = 0x42415252U,
     PTE_PARK_WAKE = 0x00000001U,
     PTE_PARK_CANCEL = 0x00000002U
 };
@@ -147,6 +149,23 @@ struct pte_spin {
     atomic_int owner;
 };
 
+struct pte_barrier_attr {
+    uint32_t magic;
+    int pshared;
+};
+
+struct pte_barrier {
+    uint32_t magic;
+    atomic_uint references;
+    atomic_int removed;
+    pte_os_uid_t mutex;
+    struct pte_wait_queue waiters;
+    size_t waiter_count;
+    unsigned int threshold;
+    unsigned int arrived;
+    uint64_t generation;
+};
+
 struct pte_thread {
     atomic_uint references;
     atomic_int removed;
@@ -195,6 +214,8 @@ int pte_mutex_wait_release(pte_pthread_mutex_t *mutex,
 int pte_mutex_wait_reacquire(struct pte_mutex *object);
 
 size_t pte_cond_waiter_count(pte_pthread_cond_t *cond);
+size_t pte_barrier_waiter_count(pte_pthread_barrier_t *barrier);
+size_t pte_once_waiter_count(pte_pthread_once_t *once_control);
 
 struct pte_thread *pte_thread_record_create(pte_os_uid_t os_thread,
                                             int adopted);

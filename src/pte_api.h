@@ -28,6 +28,13 @@ typedef struct pte_sem *pte_sem_t;
 typedef struct pte_cleanup pte_cleanup_t;
 typedef void (*pte_cleanup_callback_t)(void *);
 
+typedef struct pte_pthread_once {
+    int state;
+    void *semaphore;
+    int numSemaphoreUsers;
+    int done;
+} pte_pthread_once_t;
+
 struct pte_cleanup {
     pte_cleanup_callback_t routine;
     void *arg;
@@ -58,6 +65,7 @@ enum {
     PTE_PTHREAD_PRIORITY_MAX = 191,
     PTE_PTHREAD_PRIORITY_DEFAULT = 160,
     PTE_PTHREAD_STACK_MIN = 32 * 1024,
+    PTE_PTHREAD_BARRIER_SERIAL_THREAD = -1,
     PTE_SEM_VALUE_MAX = 32767
 };
 
@@ -74,6 +82,7 @@ enum {
     ((pte_pthread_rwlock_t)(intptr_t)-1)
 #define PTE_PTHREAD_SPINLOCK_INITIALIZER \
     ((pte_pthread_spinlock_t)(intptr_t)-1)
+#define PTE_PTHREAD_ONCE_INIT {0, NULL, 0, 0}
 
 struct pte_sched_param {
     int sched_priority;
@@ -129,6 +138,8 @@ int PTE_API(pthread_cancel)(pte_pthread_t thread);
 int PTE_API(pthread_setcancelstate)(int state, int *old_state);
 int PTE_API(pthread_setcanceltype)(int type, int *old_type);
 void PTE_API(pthread_testcancel)(void);
+int PTE_API(pthread_once)(pte_pthread_once_t *once_control,
+                          void (*init_routine)(void));
 
 void pte_push_cleanup(pte_cleanup_t *cleanup,
                       pte_cleanup_callback_t routine, void *arg);
@@ -204,6 +215,18 @@ int PTE_API(pthread_spin_destroy)(pte_pthread_spinlock_t *spin);
 int PTE_API(pthread_spin_lock)(pte_pthread_spinlock_t *spin);
 int PTE_API(pthread_spin_trylock)(pte_pthread_spinlock_t *spin);
 int PTE_API(pthread_spin_unlock)(pte_pthread_spinlock_t *spin);
+
+int PTE_API(pthread_barrierattr_init)(pte_pthread_barrierattr_t *attr);
+int PTE_API(pthread_barrierattr_destroy)(pte_pthread_barrierattr_t *attr);
+int PTE_API(pthread_barrierattr_getpshared)(
+    const pte_pthread_barrierattr_t *attr, int *pshared);
+int PTE_API(pthread_barrierattr_setpshared)(
+    pte_pthread_barrierattr_t *attr, int pshared);
+int PTE_API(pthread_barrier_init)(pte_pthread_barrier_t *barrier,
+                                  const pte_pthread_barrierattr_t *attr,
+                                  unsigned int count);
+int PTE_API(pthread_barrier_destroy)(pte_pthread_barrier_t *barrier);
+int PTE_API(pthread_barrier_wait)(pte_pthread_barrier_t *barrier);
 
 int PTE_API(sem_init)(pte_sem_t *sem, int pshared, unsigned int value);
 int PTE_API(sem_destroy)(pte_sem_t *sem);

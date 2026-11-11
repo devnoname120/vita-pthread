@@ -14,10 +14,12 @@ if(PTE_BUILD_TESTS)
 
     add_executable(vita-pthread-tests
         src/pte_attr.c
+        src/pte_barrier.c
         src/pte_cancel.c
         src/pte_cond.c
         src/pte_error.c
         src/pte_mutex.c
+        src/pte_once.c
         src/pte_park.c
         src/pte_registry.c
         src/pte_runtime.c
@@ -28,11 +30,13 @@ if(PTE_BUILD_TESTS)
         src/pte_time.c
         tests/host/pte_backend_host.c
         tests/host/test_backend.c
+        tests/host/test_barrier.c
         tests/host/test_cancel.c
         tests/host/test_cond.c
         tests/host/test_foundation.c
         tests/host/test_main.c
         tests/host/test_mutex.c
+        tests/host/test_once.c
         tests/host/test_registry.c
         tests/host/test_rwlock.c
         tests/host/test_sem.c
