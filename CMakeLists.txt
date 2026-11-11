@@ -180,6 +180,7 @@ if(PTE_BUILD_TESTS)
         tests/host/test_rwlock.c
         tests/host/test_sched.c
         tests/host/test_sem.c
+        tests/host/test_stress.c
         tests/host/test_thread.c
         tests/host/test_time.c
         tests/host/test_tsd.c
@@ -201,4 +202,5 @@ if(PTE_BUILD_TESTS)
     add_test(NAME vita-pthread-tests COMMAND vita-pthread-tests)
     add_test(NAME vita-pthread-backend-stub-tests
              COMMAND vita-pthread-backend-stub-tests)
+    set_tests_properties(vita-pthread-tests PROPERTIES TIMEOUT 1800)
 endif()

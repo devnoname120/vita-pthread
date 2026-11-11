@@ -15,6 +15,7 @@ int test_rwlock_suite(void);
 int test_sched_suite(void);
 int test_sem_race_stress(void);
 int test_sem_suite(void);
+int test_stress_suite(void);
 int test_thread_suite(void);
 int test_time_suite(void);
 int test_tsd_suite(void);
@@ -39,6 +40,7 @@ static const struct test_suite test_suites[] = {
     {"once", test_once_suite},
     {"tsd", test_tsd_suite},
     {"time", test_time_suite},
+    {"stress", test_stress_suite},
 };
 
 static int run_all_suites(void)
