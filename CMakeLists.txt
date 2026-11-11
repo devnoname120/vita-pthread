@@ -1,0 +1,24 @@
+cmake_minimum_required(VERSION 3.20)
+
+project(vita-pthread VERSION 0.1.0 LANGUAGES C CXX)
+
+option(PTE_BUILD_TESTS "Build host tests" ON)
+option(PTE_BUILD_VITA_TESTS "Build Vita tests" OFF)
+set(PTE_SANITIZE "" CACHE STRING "Comma-separated sanitizers")
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+include(VitaPthreadWarnings)
+
+if(PTE_BUILD_TESTS)
+    enable_testing()
+
+    add_executable(vita-pthread-tests
+        tests/host/test_foundation.c
+        tests/host/test_main.c
+    )
+    target_include_directories(vita-pthread-tests PRIVATE tests/host)
+    target_compile_features(vita-pthread-tests PRIVATE c_std_11)
+    pte_enable_warnings(vita-pthread-tests)
+
+    add_test(NAME vita-pthread-tests COMMAND vita-pthread-tests)
+endif()
