@@ -1,0 +1,996 @@
+#include "pte_backend.h"
+
+#include <errno.h>
+#include <limits.h>
+#include <pthread.h>
+#include <sched.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+enum host_object_kind {
+    HOST_OBJECT_THREAD,
+    HOST_OBJECT_MUTEX,
+    HOST_OBJECT_EVENT,
+    HOST_OBJECT_RWLOCK
+};
+
+struct host_object {
+    pte_os_uid_t uid;
+    enum host_object_kind kind;
+    struct host_object *next;
+};
+
+struct host_thread {
+    struct host_object object;
+    pthread_mutex_t lock;
+    pthread_cond_t condition;
+    pthread_t native;
+    pte_os_thread_entry_t entry;
+    void *argument;
+    size_t argument_size;
+    size_t stack_size;
+    int status;
+    int priority;
+    int affinity;
+    int started;
+    int done;
+    int joined;
+    int external;
+    int self_delete;
+};
+
+struct host_mutex {
+    struct host_object object;
+    pthread_mutex_t lock;
+    pthread_cond_t condition;
+    pte_os_uid_t owner;
+    int count;
+    int recursive;
+    unsigned waiters;
+};
+
+struct host_event {
+    struct host_object object;
+    pthread_mutex_t lock;
+    pthread_cond_t condition;
+    uint32_t pattern;
+    unsigned waiters;
+};
+
+struct host_rwlock {
+    struct host_object object;
+    pthread_mutex_t lock;
+    pthread_cond_t condition;
+    unsigned readers;
+    pte_os_uid_t writer;
+    unsigned read_waiters;
+    unsigned write_waiters;
+};
+
+static pthread_mutex_t host_objects_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct host_object *host_objects;
+static atomic_int_least32_t host_next_uid = 1;
+static _Thread_local struct host_thread *host_current_thread;
+static _Thread_local void *host_thread_cache;
+static _Thread_local int host_exit_status;
+
+static pte_os_uid_t host_allocate_uid(void)
+{
+    int_least32_t value = atomic_fetch_add_explicit(&host_next_uid, 1,
+                                                    memory_order_relaxed);
+    if (value <= 0 || value > INT32_MAX)
+        return PTE_OS_ERROR_OVERFLOW;
+    return (pte_os_uid_t)value;
+}
+
+static int host_register_object(struct host_object *object,
+                                enum host_object_kind kind)
+{
+    pte_os_uid_t uid = host_allocate_uid();
+
+    if (uid < 0)
+        return uid;
+    object->uid = uid;
+    object->kind = kind;
+
+    if (pthread_mutex_lock(&host_objects_lock) != 0)
+        return PTE_OS_ERROR_GENERIC;
+    object->next = host_objects;
+    host_objects = object;
+    pthread_mutex_unlock(&host_objects_lock);
+    return PTE_OS_OK;
+}
+
+static struct host_object *host_find_object(pte_os_uid_t uid,
+                                             enum host_object_kind kind)
+{
+    struct host_object *cursor;
+
+    if (pthread_mutex_lock(&host_objects_lock) != 0)
+        return NULL;
+    cursor = host_objects;
+    while (cursor != NULL && (cursor->uid != uid || cursor->kind != kind))
+        cursor = cursor->next;
+    pthread_mutex_unlock(&host_objects_lock);
+    return cursor;
+}
+
+static int host_remove_object(struct host_object *object)
+{
+    struct host_object **cursor;
+
+    if (pthread_mutex_lock(&host_objects_lock) != 0)
+        return PTE_OS_ERROR_GENERIC;
+    cursor = &host_objects;
+    while (*cursor != NULL && *cursor != object)
+        cursor = &(*cursor)->next;
+    if (*cursor == NULL) {
+        pthread_mutex_unlock(&host_objects_lock);
+        return PTE_OS_ERROR_NOT_FOUND;
+    }
+    *cursor = object->next;
+    pthread_mutex_unlock(&host_objects_lock);
+    return PTE_OS_OK;
+}
+
+static uint64_t host_clock_microseconds(clockid_t clock_id)
+{
+    struct timespec value;
+
+    if (clock_gettime(clock_id, &value) != 0)
+        return 0;
+    return (uint64_t)value.tv_sec * UINT64_C(1000000) +
+           (uint64_t)value.tv_nsec / UINT64_C(1000);
+}
+
+static struct timespec host_realtime_deadline(uint32_t timeout_us)
+{
+    struct timespec value;
+    uint64_t nanoseconds;
+
+    clock_gettime(CLOCK_REALTIME, &value);
+    nanoseconds = (uint64_t)value.tv_nsec +
+                  (uint64_t)timeout_us * UINT64_C(1000);
+    value.tv_sec += (time_t)(nanoseconds / UINT64_C(1000000000));
+    value.tv_nsec = (long)(nanoseconds % UINT64_C(1000000000));
+    return value;
+}
+
+static int host_condition_wait(pthread_cond_t *condition,
+                               pthread_mutex_t *mutex,
+                               uint32_t *timeout_us)
+{
+    uint64_t start;
+    uint64_t elapsed;
+    int result;
+
+    if (timeout_us == NULL)
+        return pthread_cond_wait(condition, mutex) == 0 ? PTE_OS_OK
+                                                        : PTE_OS_ERROR_GENERIC;
+    if (*timeout_us == 0)
+        return PTE_OS_ERROR_TIMEOUT;
+
+    start = host_clock_microseconds(CLOCK_MONOTONIC);
+    {
+        struct timespec deadline = host_realtime_deadline(*timeout_us);
+        result = pthread_cond_timedwait(condition, mutex, &deadline);
+    }
+    elapsed = host_clock_microseconds(CLOCK_MONOTONIC) - start;
+    if (elapsed >= *timeout_us)
+        *timeout_us = 0;
+    else
+        *timeout_us -= (uint32_t)elapsed;
+
+    if (result == 0)
+        return PTE_OS_OK;
+    if (result == ETIMEDOUT)
+        return PTE_OS_ERROR_TIMEOUT;
+    return PTE_OS_ERROR_GENERIC;
+}
+
+static void host_thread_mark_done(struct host_thread *thread, int status)
+{
+    pthread_mutex_lock(&thread->lock);
+    thread->status = status;
+    thread->done = 1;
+    pthread_cond_broadcast(&thread->condition);
+    pthread_mutex_unlock(&thread->lock);
+}
+
+static void host_thread_cleanup(void *argument)
+{
+    struct host_thread *thread = argument;
+
+    host_thread_mark_done(thread, host_exit_status);
+}
+
+static void *host_thread_main(void *argument)
+{
+    struct host_thread *thread = argument;
+    int status;
+
+    host_current_thread = thread;
+    host_exit_status = 0;
+    pthread_cleanup_push(host_thread_cleanup, thread);
+    status = thread->entry(thread->argument_size, thread->argument);
+    host_exit_status = status;
+    pthread_cleanup_pop(0);
+    host_thread_mark_done(thread, status);
+    return NULL;
+}
+
+static void host_thread_destroy(struct host_thread *thread)
+{
+    free(thread->argument);
+    pthread_cond_destroy(&thread->condition);
+    pthread_mutex_destroy(&thread->lock);
+    free(thread);
+}
+
+static struct host_thread *host_current_thread_get(void)
+{
+    struct host_thread *thread;
+
+    if (host_current_thread != NULL)
+        return host_current_thread;
+
+    thread = calloc(1, sizeof(*thread));
+    if (thread == NULL)
+        return NULL;
+    if (pthread_mutex_init(&thread->lock, NULL) != 0 ||
+        pthread_cond_init(&thread->condition, NULL) != 0) {
+        free(thread);
+        return NULL;
+    }
+    thread->native = pthread_self();
+    thread->started = 1;
+    thread->external = 1;
+    thread->priority = 160;
+    thread->affinity = 7;
+    if (host_register_object(&thread->object, HOST_OBJECT_THREAD) != PTE_OS_OK) {
+        host_thread_destroy(thread);
+        return NULL;
+    }
+    host_current_thread = thread;
+    return thread;
+}
+
+pte_os_uid_t pte_os_thread_create(const char *name,
+                                  pte_os_thread_entry_t entry,
+                                  int priority,
+                                  size_t stack_size,
+                                  unsigned attr,
+                                  int affinity)
+{
+    struct host_thread *thread;
+    int result;
+
+    (void)name;
+    (void)attr;
+    if (entry == NULL)
+        return PTE_OS_ERROR_INVALID;
+    if (priority < 64 || priority > 191)
+        return PTE_OS_ERROR_INVALID_PRIORITY;
+    if (stack_size < 4096)
+        return PTE_OS_ERROR_INVALID_STACK;
+    if (affinity < 0 || affinity > 7)
+        return PTE_OS_ERROR_INVALID_AFFINITY;
+
+    thread = calloc(1, sizeof(*thread));
+    if (thread == NULL)
+        return PTE_OS_ERROR_NO_MEMORY;
+    if (pthread_mutex_init(&thread->lock, NULL) != 0) {
+        free(thread);
+        return PTE_OS_ERROR_NO_MEMORY;
+    }
+    if (pthread_cond_init(&thread->condition, NULL) != 0) {
+        pthread_mutex_destroy(&thread->lock);
+        free(thread);
+        return PTE_OS_ERROR_NO_MEMORY;
+    }
+    thread->entry = entry;
+    thread->priority = priority;
+    thread->affinity = affinity;
+    thread->stack_size = stack_size;
+    result = host_register_object(&thread->object, HOST_OBJECT_THREAD);
+    if (result != PTE_OS_OK) {
+        host_thread_destroy(thread);
+        return result;
+    }
+    return thread->object.uid;
+}
+
+int pte_os_thread_start(pte_os_uid_t thread_id, size_t args, const void *argp)
+{
+    struct host_thread *thread = (struct host_thread *)host_find_object(
+        thread_id, HOST_OBJECT_THREAD);
+    pthread_attr_t attributes;
+    int result;
+
+    if (thread == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    if (args > 0 && argp == NULL)
+        return PTE_OS_ERROR_INVALID;
+    if (pthread_mutex_lock(&thread->lock) != 0)
+        return PTE_OS_ERROR_GENERIC;
+    if (thread->started) {
+        pthread_mutex_unlock(&thread->lock);
+        return PTE_OS_ERROR_NOT_DORMANT;
+    }
+    if (args > 0) {
+        thread->argument = malloc(args);
+        if (thread->argument == NULL) {
+            pthread_mutex_unlock(&thread->lock);
+            return PTE_OS_ERROR_NO_MEMORY;
+        }
+        memcpy(thread->argument, argp, args);
+    }
+    thread->argument_size = args;
+    thread->started = 1;
+    pthread_mutex_unlock(&thread->lock);
+
+    pthread_attr_init(&attributes);
+    if (thread->stack_size >= (size_t)PTHREAD_STACK_MIN)
+        pthread_attr_setstacksize(&attributes, thread->stack_size);
+    result = pthread_create(&thread->native, &attributes, host_thread_main, thread);
+    pthread_attr_destroy(&attributes);
+    if (result != 0) {
+        pthread_mutex_lock(&thread->lock);
+        thread->started = 0;
+        free(thread->argument);
+        thread->argument = NULL;
+        thread->argument_size = 0;
+        pthread_mutex_unlock(&thread->lock);
+        return PTE_OS_ERROR_NO_MEMORY;
+    }
+    return PTE_OS_OK;
+}
+
+int pte_os_thread_wait(pte_os_uid_t thread_id, int *status, uint32_t *timeout_us)
+{
+    struct host_thread *thread = (struct host_thread *)host_find_object(
+        thread_id, HOST_OBJECT_THREAD);
+    int result = PTE_OS_OK;
+
+    if (thread == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    if (pthread_mutex_lock(&thread->lock) != 0)
+        return PTE_OS_ERROR_GENERIC;
+    if (!thread->started) {
+        pthread_mutex_unlock(&thread->lock);
+        return PTE_OS_ERROR_DORMANT;
+    }
+    while (!thread->done) {
+        result = host_condition_wait(&thread->condition, &thread->lock,
+                                     timeout_us);
+        if (result != PTE_OS_OK)
+            break;
+    }
+    if (result == PTE_OS_OK && status != NULL)
+        *status = thread->status;
+    pthread_mutex_unlock(&thread->lock);
+    return result;
+}
+
+int pte_os_thread_delete(pte_os_uid_t thread_id)
+{
+    struct host_thread *thread = (struct host_thread *)host_find_object(
+        thread_id, HOST_OBJECT_THREAD);
+    int started;
+    int done;
+
+    if (thread == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    pthread_mutex_lock(&thread->lock);
+    started = thread->started;
+    done = thread->done;
+    pthread_mutex_unlock(&thread->lock);
+    if (started && !done)
+        return PTE_OS_ERROR_NOT_DORMANT;
+    if (host_remove_object(&thread->object) != PTE_OS_OK)
+        return PTE_OS_ERROR_NOT_FOUND;
+    if (started && !thread->joined && !pthread_equal(thread->native, pthread_self())) {
+        pthread_join(thread->native, NULL);
+        thread->joined = 1;
+    }
+    if (host_current_thread == thread)
+        host_current_thread = NULL;
+    host_thread_destroy(thread);
+    return PTE_OS_OK;
+}
+
+_Noreturn void pte_os_thread_exit(int status, int delete_self)
+{
+    struct host_thread *thread = host_current_thread_get();
+
+    host_exit_status = status;
+    if (thread != NULL)
+        thread->self_delete = delete_self != 0;
+    pthread_exit(NULL);
+}
+
+pte_os_uid_t pte_os_thread_current(void)
+{
+    struct host_thread *thread = host_current_thread_get();
+
+    return thread == NULL ? PTE_OS_ERROR_NO_MEMORY : thread->object.uid;
+}
+
+int pte_os_thread_get_info(pte_os_uid_t thread_id, struct pte_os_thread_info *info)
+{
+    struct host_thread *thread = (struct host_thread *)host_find_object(
+        thread_id, HOST_OBJECT_THREAD);
+    uintptr_t entry_value = 0;
+    size_t copy_size;
+
+    if (thread == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    if (info == NULL)
+        return PTE_OS_ERROR_INVALID;
+    copy_size = sizeof(thread->entry) < sizeof(entry_value)
+                    ? sizeof(thread->entry)
+                    : sizeof(entry_value);
+    memcpy(&entry_value, &thread->entry, copy_size);
+    pthread_mutex_lock(&thread->lock);
+    info->uid = thread->object.uid;
+    info->entry = entry_value;
+    info->stack_base = 0;
+    info->stack_size = thread->stack_size;
+    info->priority = thread->priority;
+    info->affinity = thread->affinity;
+    info->dormant = thread->done;
+    pthread_mutex_unlock(&thread->lock);
+    return PTE_OS_OK;
+}
+
+int pte_os_thread_change_priority(pte_os_uid_t thread_id, int priority)
+{
+    struct host_thread *thread = (struct host_thread *)host_find_object(
+        thread_id, HOST_OBJECT_THREAD);
+
+    if (thread == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    if (priority < 64 || priority > 191)
+        return PTE_OS_ERROR_INVALID_PRIORITY;
+    pthread_mutex_lock(&thread->lock);
+    thread->priority = priority;
+    pthread_mutex_unlock(&thread->lock);
+    return PTE_OS_OK;
+}
+
+int pte_os_thread_current_priority(void)
+{
+    struct host_thread *thread = host_current_thread_get();
+    int priority;
+
+    if (thread == NULL)
+        return PTE_OS_ERROR_NO_MEMORY;
+    pthread_mutex_lock(&thread->lock);
+    priority = thread->priority;
+    pthread_mutex_unlock(&thread->lock);
+    return priority;
+}
+
+int pte_os_thread_change_affinity(pte_os_uid_t thread_id, int affinity)
+{
+    struct host_thread *thread = (struct host_thread *)host_find_object(
+        thread_id, HOST_OBJECT_THREAD);
+
+    if (thread == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    if (affinity <= 0 || affinity > 7)
+        return PTE_OS_ERROR_INVALID_AFFINITY;
+    pthread_mutex_lock(&thread->lock);
+    thread->affinity = affinity;
+    pthread_mutex_unlock(&thread->lock);
+    return PTE_OS_OK;
+}
+
+int pte_os_thread_get_affinity(pte_os_uid_t thread_id)
+{
+    struct host_thread *thread = (struct host_thread *)host_find_object(
+        thread_id, HOST_OBJECT_THREAD);
+    int affinity;
+
+    if (thread == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    pthread_mutex_lock(&thread->lock);
+    affinity = thread->affinity;
+    pthread_mutex_unlock(&thread->lock);
+    return affinity;
+}
+
+void *pte_os_thread_cache_get(void)
+{
+    return host_thread_cache;
+}
+
+void pte_os_thread_cache_set(void *value)
+{
+    host_thread_cache = value;
+}
+
+pte_os_uid_t pte_os_mutex_create(const char *name, unsigned attr, int initial_count)
+{
+    struct host_mutex *mutex;
+    int result;
+
+    (void)name;
+    if (initial_count < 0 || initial_count > 1)
+        return PTE_OS_ERROR_INVALID;
+    mutex = calloc(1, sizeof(*mutex));
+    if (mutex == NULL)
+        return PTE_OS_ERROR_NO_MEMORY;
+    if (pthread_mutex_init(&mutex->lock, NULL) != 0 ||
+        pthread_cond_init(&mutex->condition, NULL) != 0) {
+        free(mutex);
+        return PTE_OS_ERROR_NO_MEMORY;
+    }
+    mutex->recursive = (attr & PTE_OS_MUTEX_RECURSIVE) != 0;
+    if (initial_count != 0) {
+        mutex->owner = pte_os_thread_current();
+        mutex->count = initial_count;
+    }
+    result = host_register_object(&mutex->object, HOST_OBJECT_MUTEX);
+    if (result != PTE_OS_OK) {
+        pthread_cond_destroy(&mutex->condition);
+        pthread_mutex_destroy(&mutex->lock);
+        free(mutex);
+        return result;
+    }
+    return mutex->object.uid;
+}
+
+int pte_os_mutex_delete(pte_os_uid_t mutex_id)
+{
+    struct host_mutex *mutex = (struct host_mutex *)host_find_object(
+        mutex_id, HOST_OBJECT_MUTEX);
+
+    if (mutex == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    pthread_mutex_lock(&mutex->lock);
+    if (mutex->count != 0 || mutex->waiters != 0) {
+        pthread_mutex_unlock(&mutex->lock);
+        return PTE_OS_ERROR_BUSY;
+    }
+    pthread_mutex_unlock(&mutex->lock);
+    host_remove_object(&mutex->object);
+    pthread_cond_destroy(&mutex->condition);
+    pthread_mutex_destroy(&mutex->lock);
+    free(mutex);
+    return PTE_OS_OK;
+}
+
+int pte_os_mutex_lock(pte_os_uid_t mutex_id, int count, uint32_t *timeout_us)
+{
+    struct host_mutex *mutex = (struct host_mutex *)host_find_object(
+        mutex_id, HOST_OBJECT_MUTEX);
+    pte_os_uid_t self;
+    int result = PTE_OS_OK;
+
+    if (mutex == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    if (count <= 0)
+        return PTE_OS_ERROR_INVALID;
+    self = pte_os_thread_current();
+    pthread_mutex_lock(&mutex->lock);
+    if (mutex->owner == self) {
+        if (!mutex->recursive) {
+            pthread_mutex_unlock(&mutex->lock);
+            return PTE_OS_ERROR_RECURSIVE;
+        }
+        if (mutex->count > INT_MAX - count) {
+            pthread_mutex_unlock(&mutex->lock);
+            return PTE_OS_ERROR_OVERFLOW;
+        }
+        mutex->count += count;
+        pthread_mutex_unlock(&mutex->lock);
+        return PTE_OS_OK;
+    }
+    ++mutex->waiters;
+    while (mutex->count != 0) {
+        result = host_condition_wait(&mutex->condition, &mutex->lock, timeout_us);
+        if (result != PTE_OS_OK)
+            break;
+    }
+    --mutex->waiters;
+    if (result == PTE_OS_OK) {
+        mutex->owner = self;
+        mutex->count = count;
+    }
+    pthread_mutex_unlock(&mutex->lock);
+    return result;
+}
+
+int pte_os_mutex_try_lock(pte_os_uid_t mutex_id, int count)
+{
+    uint32_t timeout = 0;
+    int result = pte_os_mutex_lock(mutex_id, count, &timeout);
+
+    return result == PTE_OS_ERROR_TIMEOUT ? PTE_OS_ERROR_BUSY : result;
+}
+
+int pte_os_mutex_unlock(pte_os_uid_t mutex_id, int count)
+{
+    struct host_mutex *mutex = (struct host_mutex *)host_find_object(
+        mutex_id, HOST_OBJECT_MUTEX);
+    pte_os_uid_t self;
+
+    if (mutex == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    if (count <= 0)
+        return PTE_OS_ERROR_INVALID;
+    self = pte_os_thread_current();
+    pthread_mutex_lock(&mutex->lock);
+    if (mutex->owner != self || mutex->count < count) {
+        pthread_mutex_unlock(&mutex->lock);
+        return PTE_OS_ERROR_NOT_OWNER;
+    }
+    mutex->count -= count;
+    if (mutex->count == 0) {
+        mutex->owner = 0;
+        pthread_cond_broadcast(&mutex->condition);
+    }
+    pthread_mutex_unlock(&mutex->lock);
+    return PTE_OS_OK;
+}
+
+int pte_os_mutex_get_info(pte_os_uid_t mutex_id, struct pte_os_mutex_info *info)
+{
+    struct host_mutex *mutex = (struct host_mutex *)host_find_object(
+        mutex_id, HOST_OBJECT_MUTEX);
+
+    if (mutex == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    if (info == NULL)
+        return PTE_OS_ERROR_INVALID;
+    pthread_mutex_lock(&mutex->lock);
+    info->lock_count = mutex->count;
+    info->owner = mutex->owner;
+    info->waiters = mutex->waiters;
+    pthread_mutex_unlock(&mutex->lock);
+    return PTE_OS_OK;
+}
+
+pte_os_uid_t pte_os_event_create(const char *name, uint32_t initial_pattern)
+{
+    struct host_event *event;
+    int result;
+
+    (void)name;
+    event = calloc(1, sizeof(*event));
+    if (event == NULL)
+        return PTE_OS_ERROR_NO_MEMORY;
+    if (pthread_mutex_init(&event->lock, NULL) != 0 ||
+        pthread_cond_init(&event->condition, NULL) != 0) {
+        free(event);
+        return PTE_OS_ERROR_NO_MEMORY;
+    }
+    event->pattern = initial_pattern;
+    result = host_register_object(&event->object, HOST_OBJECT_EVENT);
+    if (result != PTE_OS_OK) {
+        pthread_cond_destroy(&event->condition);
+        pthread_mutex_destroy(&event->lock);
+        free(event);
+        return result;
+    }
+    return event->object.uid;
+}
+
+int pte_os_event_delete(pte_os_uid_t event_id)
+{
+    struct host_event *event = (struct host_event *)host_find_object(
+        event_id, HOST_OBJECT_EVENT);
+
+    if (event == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    pthread_mutex_lock(&event->lock);
+    if (event->waiters != 0) {
+        pthread_mutex_unlock(&event->lock);
+        return PTE_OS_ERROR_BUSY;
+    }
+    pthread_mutex_unlock(&event->lock);
+    host_remove_object(&event->object);
+    pthread_cond_destroy(&event->condition);
+    pthread_mutex_destroy(&event->lock);
+    free(event);
+    return PTE_OS_OK;
+}
+
+int pte_os_event_set(pte_os_uid_t event_id, uint32_t bits)
+{
+    struct host_event *event = (struct host_event *)host_find_object(
+        event_id, HOST_OBJECT_EVENT);
+
+    if (event == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    pthread_mutex_lock(&event->lock);
+    event->pattern |= bits;
+    pthread_cond_broadcast(&event->condition);
+    pthread_mutex_unlock(&event->lock);
+    return PTE_OS_OK;
+}
+
+int pte_os_event_clear(pte_os_uid_t event_id, uint32_t mask)
+{
+    struct host_event *event = (struct host_event *)host_find_object(
+        event_id, HOST_OBJECT_EVENT);
+
+    if (event == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    pthread_mutex_lock(&event->lock);
+    event->pattern &= mask;
+    pthread_mutex_unlock(&event->lock);
+    return PTE_OS_OK;
+}
+
+static int host_event_matches(const struct host_event *event,
+                              uint32_t bits, unsigned mode)
+{
+    if ((mode & PTE_OS_WAIT_OR) != 0)
+        return (event->pattern & bits) != 0;
+    return (event->pattern & bits) == bits;
+}
+
+static int host_event_finish_wait(struct host_event *event, uint32_t bits,
+                                  unsigned mode, uint32_t *result)
+{
+    if (result != NULL)
+        *result = event->pattern;
+    if ((mode & PTE_OS_WAIT_CLEAR_PATTERN) != 0)
+        event->pattern &= ~bits;
+    return PTE_OS_OK;
+}
+
+int pte_os_event_poll(pte_os_uid_t event_id, uint32_t bits, unsigned mode,
+                      uint32_t *result)
+{
+    struct host_event *event = (struct host_event *)host_find_object(
+        event_id, HOST_OBJECT_EVENT);
+    int status;
+
+    if (event == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    pthread_mutex_lock(&event->lock);
+    if (!host_event_matches(event, bits, mode)) {
+        pthread_mutex_unlock(&event->lock);
+        return PTE_OS_ERROR_BUSY;
+    }
+    status = host_event_finish_wait(event, bits, mode, result);
+    pthread_mutex_unlock(&event->lock);
+    return status;
+}
+
+int pte_os_event_wait(pte_os_uid_t event_id, uint32_t bits, unsigned mode,
+                      uint32_t *result, uint32_t *timeout_us)
+{
+    struct host_event *event = (struct host_event *)host_find_object(
+        event_id, HOST_OBJECT_EVENT);
+    int status = PTE_OS_OK;
+
+    if (event == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    pthread_mutex_lock(&event->lock);
+    ++event->waiters;
+    while (!host_event_matches(event, bits, mode)) {
+        status = host_condition_wait(&event->condition, &event->lock, timeout_us);
+        if (status != PTE_OS_OK)
+            break;
+    }
+    --event->waiters;
+    if (status == PTE_OS_OK)
+        status = host_event_finish_wait(event, bits, mode, result);
+    pthread_mutex_unlock(&event->lock);
+    return status;
+}
+
+pte_os_uid_t pte_os_rwlock_create(const char *name, unsigned attr)
+{
+    struct host_rwlock *rwlock;
+    int result;
+
+    (void)name;
+    (void)attr;
+    rwlock = calloc(1, sizeof(*rwlock));
+    if (rwlock == NULL)
+        return PTE_OS_ERROR_NO_MEMORY;
+    if (pthread_mutex_init(&rwlock->lock, NULL) != 0 ||
+        pthread_cond_init(&rwlock->condition, NULL) != 0) {
+        free(rwlock);
+        return PTE_OS_ERROR_NO_MEMORY;
+    }
+    result = host_register_object(&rwlock->object, HOST_OBJECT_RWLOCK);
+    if (result != PTE_OS_OK) {
+        pthread_cond_destroy(&rwlock->condition);
+        pthread_mutex_destroy(&rwlock->lock);
+        free(rwlock);
+        return result;
+    }
+    return rwlock->object.uid;
+}
+
+int pte_os_rwlock_delete(pte_os_uid_t rwlock_id)
+{
+    struct host_rwlock *rwlock = (struct host_rwlock *)host_find_object(
+        rwlock_id, HOST_OBJECT_RWLOCK);
+
+    if (rwlock == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    pthread_mutex_lock(&rwlock->lock);
+    if (rwlock->readers != 0 || rwlock->writer != 0 ||
+        rwlock->read_waiters != 0 || rwlock->write_waiters != 0) {
+        pthread_mutex_unlock(&rwlock->lock);
+        return PTE_OS_ERROR_BUSY;
+    }
+    pthread_mutex_unlock(&rwlock->lock);
+    host_remove_object(&rwlock->object);
+    pthread_cond_destroy(&rwlock->condition);
+    pthread_mutex_destroy(&rwlock->lock);
+    free(rwlock);
+    return PTE_OS_OK;
+}
+
+int pte_os_rwlock_read_lock(pte_os_uid_t rwlock_id, uint32_t *timeout_us)
+{
+    struct host_rwlock *rwlock = (struct host_rwlock *)host_find_object(
+        rwlock_id, HOST_OBJECT_RWLOCK);
+    int status = PTE_OS_OK;
+
+    if (rwlock == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    pthread_mutex_lock(&rwlock->lock);
+    ++rwlock->read_waiters;
+    while (rwlock->writer != 0 || rwlock->write_waiters != 0) {
+        status = host_condition_wait(&rwlock->condition, &rwlock->lock,
+                                     timeout_us);
+        if (status != PTE_OS_OK)
+            break;
+    }
+    --rwlock->read_waiters;
+    if (status == PTE_OS_OK)
+        ++rwlock->readers;
+    pthread_mutex_unlock(&rwlock->lock);
+    return status;
+}
+
+int pte_os_rwlock_write_lock(pte_os_uid_t rwlock_id, uint32_t *timeout_us)
+{
+    struct host_rwlock *rwlock = (struct host_rwlock *)host_find_object(
+        rwlock_id, HOST_OBJECT_RWLOCK);
+    pte_os_uid_t self;
+    int status = PTE_OS_OK;
+
+    if (rwlock == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    self = pte_os_thread_current();
+    pthread_mutex_lock(&rwlock->lock);
+    if (rwlock->writer == self) {
+        pthread_mutex_unlock(&rwlock->lock);
+        return PTE_OS_ERROR_RECURSIVE;
+    }
+    ++rwlock->write_waiters;
+    while (rwlock->writer != 0 || rwlock->readers != 0) {
+        status = host_condition_wait(&rwlock->condition, &rwlock->lock,
+                                     timeout_us);
+        if (status != PTE_OS_OK)
+            break;
+    }
+    --rwlock->write_waiters;
+    if (status == PTE_OS_OK)
+        rwlock->writer = self;
+    pthread_mutex_unlock(&rwlock->lock);
+    return status;
+}
+
+int pte_os_rwlock_try_read_lock(pte_os_uid_t rwlock_id)
+{
+    uint32_t timeout = 0;
+    int result = pte_os_rwlock_read_lock(rwlock_id, &timeout);
+
+    return result == PTE_OS_ERROR_TIMEOUT ? PTE_OS_ERROR_BUSY : result;
+}
+
+int pte_os_rwlock_try_write_lock(pte_os_uid_t rwlock_id)
+{
+    uint32_t timeout = 0;
+    int result = pte_os_rwlock_write_lock(rwlock_id, &timeout);
+
+    return result == PTE_OS_ERROR_TIMEOUT ? PTE_OS_ERROR_BUSY : result;
+}
+
+int pte_os_rwlock_read_unlock(pte_os_uid_t rwlock_id)
+{
+    struct host_rwlock *rwlock = (struct host_rwlock *)host_find_object(
+        rwlock_id, HOST_OBJECT_RWLOCK);
+
+    if (rwlock == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    pthread_mutex_lock(&rwlock->lock);
+    if (rwlock->readers == 0) {
+        pthread_mutex_unlock(&rwlock->lock);
+        return PTE_OS_ERROR_NOT_OWNER;
+    }
+    --rwlock->readers;
+    if (rwlock->readers == 0)
+        pthread_cond_broadcast(&rwlock->condition);
+    pthread_mutex_unlock(&rwlock->lock);
+    return PTE_OS_OK;
+}
+
+int pte_os_rwlock_write_unlock(pte_os_uid_t rwlock_id)
+{
+    struct host_rwlock *rwlock = (struct host_rwlock *)host_find_object(
+        rwlock_id, HOST_OBJECT_RWLOCK);
+    pte_os_uid_t self;
+
+    if (rwlock == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    self = pte_os_thread_current();
+    pthread_mutex_lock(&rwlock->lock);
+    if (rwlock->writer != self) {
+        pthread_mutex_unlock(&rwlock->lock);
+        return PTE_OS_ERROR_NOT_OWNER;
+    }
+    rwlock->writer = 0;
+    pthread_cond_broadcast(&rwlock->condition);
+    pthread_mutex_unlock(&rwlock->lock);
+    return PTE_OS_OK;
+}
+
+int pte_os_rwlock_get_info(pte_os_uid_t rwlock_id,
+                           struct pte_os_rwlock_info *info)
+{
+    struct host_rwlock *rwlock = (struct host_rwlock *)host_find_object(
+        rwlock_id, HOST_OBJECT_RWLOCK);
+
+    if (rwlock == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    if (info == NULL)
+        return PTE_OS_ERROR_INVALID;
+    pthread_mutex_lock(&rwlock->lock);
+    info->lock_count = rwlock->writer != 0 ? 1 : (int)rwlock->readers;
+    info->write_owner = rwlock->writer;
+    info->read_waiters = rwlock->read_waiters;
+    info->write_waiters = rwlock->write_waiters;
+    pthread_mutex_unlock(&rwlock->lock);
+    return PTE_OS_OK;
+}
+
+int pte_os_clock_get(enum pte_os_clock clock_id, pte_os_time_us_t *time_us)
+{
+    clockid_t host_clock;
+
+    if (time_us == NULL)
+        return PTE_OS_ERROR_INVALID;
+    if (clock_id == PTE_OS_CLOCK_REALTIME)
+        host_clock = CLOCK_REALTIME;
+    else if (clock_id == PTE_OS_CLOCK_MONOTONIC)
+        host_clock = CLOCK_MONOTONIC;
+    else
+        return PTE_OS_ERROR_INVALID;
+    *time_us = host_clock_microseconds(host_clock);
+    return *time_us == 0 ? PTE_OS_ERROR_GENERIC : PTE_OS_OK;
+}
+
+int pte_os_delay_us(uint32_t delay_us)
+{
+    struct timespec request;
+    struct timespec remaining;
+
+    request.tv_sec = (time_t)(delay_us / UINT32_C(1000000));
+    request.tv_nsec = (long)(delay_us % UINT32_C(1000000)) * 1000L;
+    while (nanosleep(&request, &remaining) != 0) {
+        if (errno != EINTR)
+            return PTE_OS_ERROR_GENERIC;
+        request = remaining;
+    }
+    return PTE_OS_OK;
+}
+
+int pte_os_yield(void)
+{
+    return sched_yield() == 0 ? PTE_OS_OK : PTE_OS_ERROR_GENERIC;
+}
