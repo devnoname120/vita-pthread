@@ -116,12 +116,14 @@ static int barrier_attributes_and_lifecycle(void)
     PTE_EXPECT_EQ(pshared, PTE_PTHREAD_PROCESS_PRIVATE);
     PTE_EXPECT_EQ(PTE_API(pthread_barrierattr_setpshared)(
                       &attr, PTE_PTHREAD_PROCESS_SHARED),
-                  ENOTSUP);
+                  0);
+    PTE_EXPECT_EQ(PTE_API(pthread_barrierattr_getpshared)(&attr, &pshared), 0);
+    PTE_EXPECT_EQ(pshared, PTE_PTHREAD_PROCESS_SHARED);
     PTE_EXPECT_EQ(PTE_API(pthread_barrierattr_setpshared)(&attr, 42), EINVAL);
     PTE_EXPECT_EQ(PTE_API(pthread_barrier_init)(&barrier, &attr, 0U), EINVAL);
     PTE_EXPECT_TRUE(barrier == NULL);
     PTE_EXPECT_EQ(PTE_API(pthread_barrier_init)(&barrier, &attr, 1U), 0);
-    PTE_EXPECT_EQ(pte_host_object_count(), objects_before + 1U);
+    PTE_EXPECT_EQ(pte_host_object_count(), objects_before);
     for (iteration = 0; iteration < 100; ++iteration) {
         PTE_EXPECT_EQ(PTE_API(pthread_barrier_wait)(&barrier),
                       PTE_PTHREAD_BARRIER_SERIAL_THREAD);
@@ -331,11 +333,13 @@ static int barrier_retries_transient_wake_failure(void)
                       &thread, NULL, barrier_wait_worker, &probe),
                   0);
     PTE_EXPECT_EQ(wait_for_barrier_count(&barrier, 1U), 0);
+    PTE_EXPECT_EQ(pte_host_wait_for_sleepers(1), 0);
     pte_host_fail_next_event_set(PTE_OS_ERROR_GENERIC);
     result = PTE_API(pthread_barrier_wait)(&barrier);
     PTE_EXPECT_TRUE(result == 0 ||
                     result == PTE_PTHREAD_BARRIER_SERIAL_THREAD);
     PTE_EXPECT_EQ(PTE_API(pthread_join)(thread, NULL), 0);
+    PTE_EXPECT_EQ(pte_host_event_set_failure_is_armed(), 0);
     PTE_EXPECT_TRUE(probe.result == 0 ||
                     probe.result == PTE_PTHREAD_BARRIER_SERIAL_THREAD);
     PTE_EXPECT_EQ(atomic_load_explicit(&probe.passed, memory_order_acquire),

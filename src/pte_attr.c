@@ -4,8 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int pte_attr_validate(const pte_pthread_attr_t *attr,
-                             struct pte_attr **result)
+int pte_attr_find(const pte_pthread_attr_t *attr, struct pte_attr **result)
 {
     struct pte_attr *object;
 
@@ -28,6 +27,8 @@ void pte_attr_set_defaults(struct pte_attr *attr)
     attr->sched_policy = PTE_SCHED_OTHER;
     attr->inherit_sched = PTE_PTHREAD_EXPLICIT_SCHED;
     attr->scope = PTE_PTHREAD_SCOPE_SYSTEM;
+    attr->stack_size = (size_t)PTE_PTHREAD_STACK_MIN;
+    attr->guard_size = PTE_OS_GUARD_SIZE;
 }
 
 int pte_attr_copy(const pte_pthread_attr_t *attr, struct pte_attr *result)
@@ -41,7 +42,7 @@ int pte_attr_copy(const pte_pthread_attr_t *attr, struct pte_attr *result)
         pte_attr_set_defaults(result);
         return 0;
     }
-    status = pte_attr_validate(attr, &object);
+    status = pte_attr_find(attr, &object);
     if (status != 0)
         return status;
     *result = *object;
@@ -65,7 +66,7 @@ int PTE_API(pthread_attr_init)(pte_pthread_attr_t *attr)
 int PTE_API(pthread_attr_destroy)(pte_pthread_attr_t *attr)
 {
     struct pte_attr *object;
-    int status = pte_attr_validate(attr, &object);
+    int status = pte_attr_find(attr, &object);
 
     if (status != 0)
         return status;
@@ -83,7 +84,7 @@ int PTE_API(pthread_attr_getdetachstate)(const pte_pthread_attr_t *attr,
 
     if (detachstate == NULL)
         return EINVAL;
-    status = pte_attr_validate(attr, &object);
+    status = pte_attr_find(attr, &object);
     if (status != 0)
         return status;
     *detachstate = object->detach_state;
@@ -94,7 +95,7 @@ int PTE_API(pthread_attr_setdetachstate)(pte_pthread_attr_t *attr,
                                          int detachstate)
 {
     struct pte_attr *object;
-    int status = pte_attr_validate(attr, &object);
+    int status = pte_attr_find(attr, &object);
 
     if (status != 0)
         return status;
@@ -113,7 +114,7 @@ int PTE_API(pthread_attr_getstackaddr)(const pte_pthread_attr_t *attr,
 
     if (stackaddr == NULL)
         return EINVAL;
-    status = pte_attr_validate(attr, &object);
+    status = pte_attr_find(attr, &object);
     if (status != 0)
         return status;
     *stackaddr = object->stack_address;
@@ -124,11 +125,12 @@ int PTE_API(pthread_attr_setstackaddr)(pte_pthread_attr_t *attr,
                                        void *stackaddr)
 {
     struct pte_attr *object;
-    int status = pte_attr_validate(attr, &object);
+    int status = pte_attr_find(attr, &object);
 
     if (status != 0)
         return status;
     object->stack_address = stackaddr;
+    object->stack_provided = 0;
     return 0;
 }
 
@@ -140,7 +142,7 @@ int PTE_API(pthread_attr_getstacksize)(const pte_pthread_attr_t *attr,
 
     if (stacksize == NULL)
         return EINVAL;
-    status = pte_attr_validate(attr, &object);
+    status = pte_attr_find(attr, &object);
     if (status != 0)
         return status;
     *stacksize = object->stack_size;
@@ -151,7 +153,7 @@ int PTE_API(pthread_attr_setstacksize)(pte_pthread_attr_t *attr,
                                        size_t stacksize)
 {
     struct pte_attr *object;
-    int status = pte_attr_validate(attr, &object);
+    int status = pte_attr_find(attr, &object);
 
     if (status != 0)
         return status;
@@ -178,14 +180,18 @@ int PTE_API(pthread_attr_setstack)(pte_pthread_attr_t *attr,
                                    void *stackaddr, size_t stacksize)
 {
     struct pte_attr *object;
-    int status = pte_attr_validate(attr, &object);
+    int status = pte_attr_find(attr, &object);
 
     if (status != 0)
         return status;
-    if (stackaddr == NULL || stacksize < (size_t)PTE_PTHREAD_STACK_MIN)
+    /* What does not fill a whole number of double words is left unused. */
+    if (stackaddr == NULL)
+        return EACCES;
+    if (stacksize < (size_t)PTE_PTHREAD_STACK_MIN)
         return EINVAL;
     object->stack_address = stackaddr;
     object->stack_size = stacksize;
+    object->stack_provided = 1;
     return 0;
 }
 
@@ -197,7 +203,7 @@ int PTE_API(pthread_attr_getguardsize)(const pte_pthread_attr_t *attr,
 
     if (guardsize == NULL)
         return EINVAL;
-    status = pte_attr_validate(attr, &object);
+    status = pte_attr_find(attr, &object);
     if (status != 0)
         return status;
     *guardsize = object->guard_size;
@@ -208,10 +214,13 @@ int PTE_API(pthread_attr_setguardsize)(pte_pthread_attr_t *attr,
                                        size_t guardsize)
 {
     struct pte_attr *object;
-    int status = pte_attr_validate(attr, &object);
+    int status = pte_attr_find(attr, &object);
 
     if (status != 0)
         return status;
+    /* Rounding up to whole pages must not overflow. */
+    if (guardsize > SIZE_MAX - (size_t)4095)
+        return EINVAL;
     object->guard_size = guardsize;
     return 0;
 }
@@ -224,7 +233,7 @@ int PTE_API(pthread_attr_getschedparam)(const pte_pthread_attr_t *attr,
 
     if (param == NULL)
         return EINVAL;
-    status = pte_attr_validate(attr, &object);
+    status = pte_attr_find(attr, &object);
     if (status != 0)
         return status;
     *param = object->sched_param;
@@ -239,7 +248,7 @@ int PTE_API(pthread_attr_setschedparam)(pte_pthread_attr_t *attr,
 
     if (param == NULL)
         return EINVAL;
-    status = pte_attr_validate(attr, &object);
+    status = pte_attr_find(attr, &object);
     if (status != 0)
         return status;
     if (param->sched_priority < PTE_PTHREAD_PRIORITY_MIN ||
@@ -257,7 +266,7 @@ int PTE_API(pthread_attr_getschedpolicy)(const pte_pthread_attr_t *attr,
 
     if (policy == NULL)
         return EINVAL;
-    status = pte_attr_validate(attr, &object);
+    status = pte_attr_find(attr, &object);
     if (status != 0)
         return status;
     *policy = object->sched_policy;
@@ -268,7 +277,7 @@ int PTE_API(pthread_attr_setschedpolicy)(pte_pthread_attr_t *attr,
                                          int policy)
 {
     struct pte_attr *object;
-    int status = pte_attr_validate(attr, &object);
+    int status = pte_attr_find(attr, &object);
 
     if (status != 0)
         return status;
@@ -288,7 +297,7 @@ int PTE_API(pthread_attr_getinheritsched)(const pte_pthread_attr_t *attr,
 
     if (inheritsched == NULL)
         return EINVAL;
-    status = pte_attr_validate(attr, &object);
+    status = pte_attr_find(attr, &object);
     if (status != 0)
         return status;
     *inheritsched = object->inherit_sched;
@@ -299,7 +308,7 @@ int PTE_API(pthread_attr_setinheritsched)(pte_pthread_attr_t *attr,
                                           int inheritsched)
 {
     struct pte_attr *object;
-    int status = pte_attr_validate(attr, &object);
+    int status = pte_attr_find(attr, &object);
 
     if (status != 0)
         return status;
@@ -318,7 +327,7 @@ int PTE_API(pthread_attr_getscope)(const pte_pthread_attr_t *attr,
 
     if (scope == NULL)
         return EINVAL;
-    status = pte_attr_validate(attr, &object);
+    status = pte_attr_find(attr, &object);
     if (status != 0)
         return status;
     *scope = object->scope;
@@ -328,7 +337,7 @@ int PTE_API(pthread_attr_getscope)(const pte_pthread_attr_t *attr,
 int PTE_API(pthread_attr_setscope)(pte_pthread_attr_t *attr, int scope)
 {
     struct pte_attr *object;
-    int status = pte_attr_validate(attr, &object);
+    int status = pte_attr_find(attr, &object);
 
     if (status != 0)
         return status;

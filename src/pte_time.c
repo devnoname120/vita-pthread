@@ -8,8 +8,6 @@ int pte_timespec_validate(const struct timespec *value)
 {
     if (value == NULL)
         return EINVAL;
-    if (value->tv_sec < 0)
-        return EINVAL;
     if (value->tv_nsec < 0 || value->tv_nsec >= 1000000000L)
         return EINVAL;
     return 0;
@@ -27,6 +25,8 @@ int pte_timespec_to_us_ceil(const struct timespec *value, uint64_t *result)
     error = pte_timespec_validate(value);
     if (error != 0)
         return error;
+    if (value->tv_sec < 0)
+        return EINVAL;
 
     seconds = (uint64_t)value->tv_sec;
     if (seconds > UINT64_MAX / UINT64_C(1000000))
@@ -50,9 +50,16 @@ int pte_deadline_remaining(enum pte_os_clock clock_id,
 
     if (remaining_us == NULL)
         return EINVAL;
-    error = pte_timespec_to_us_ceil(absolute, &deadline);
+    error = pte_timespec_validate(absolute);
     if (error != 0)
         return error;
+    if (absolute->tv_sec < 0) {
+        /* Before the epoch is a valid time that has passed. */
+        *remaining_us = 0;
+        return ETIMEDOUT;
+    }
+    if (pte_timespec_to_us_ceil(absolute, &deadline) != 0)
+        deadline = UINT64_MAX;
     error = pte_os_clock_get(clock_id, &now);
     if (error != PTE_OS_OK)
         return error == PTE_OS_ERROR_INVALID ? EINVAL : EIO;

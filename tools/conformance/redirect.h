@@ -5,9 +5,19 @@
 #include <pthread.h>
 #include <sched.h>
 #include <semaphore.h>
+#include <time.h>
 #include <unistd.h>
 
+#ifdef __cplusplus
+#ifndef _Noreturn
+#define _Noreturn [[noreturn]]
+#endif
+extern "C" {
+#endif
 #include "pte_api.h"
+#ifdef __cplusplus
+}
+#endif
 
 #define pthread_t pte_pthread_t
 #define pthread_attr_t pte_pthread_attr_t
@@ -59,9 +69,18 @@
 #define pthread_testcancel vpthread_testcancel
 #define pthread_once vpthread_once
 #define pthread_setschedparam vpthread_setschedparam
+#define pthread_setschedprio vpthread_setschedprio
 #define pthread_getschedparam vpthread_getschedparam
 #define pthread_setaffinity_np vpthread_setaffinity_np
 #define pthread_getaffinity_np vpthread_getaffinity_np
+#define pthread_attr_setaffinity_np vpthread_attr_setaffinity_np
+#define pthread_attr_getaffinity_np vpthread_attr_getaffinity_np
+#define pthread_setname_np vpthread_setname_np
+#define pthread_getname_np vpthread_getname_np
+#define pthread_timechange_handler_np vpthread_timechange_handler_np
+#define pthread_terminate vpthread_terminate
+#define sched_setaffinity vsched_setaffinity
+#define sched_getaffinity vsched_getaffinity
 #define pthread_setconcurrency vpthread_setconcurrency
 #define pthread_getconcurrency vpthread_getconcurrency
 #define pthread_delay_np vpthread_delay_np
@@ -97,6 +116,7 @@
 #define pthread_cond_destroy vpthread_cond_destroy
 #define pthread_cond_wait vpthread_cond_wait
 #define pthread_cond_timedwait vpthread_cond_timedwait
+#define pthread_cond_clockwait vpthread_cond_clockwait
 #define pthread_cond_signal vpthread_cond_signal
 #define pthread_cond_broadcast vpthread_cond_broadcast
 #define pthread_rwlockattr_init vpthread_rwlockattr_init
@@ -158,6 +178,24 @@
 
 long pte_conformance_sysconf(int name);
 
+#ifdef PTE_CONFORMANCE_DEFERRED
+int pte_conformance_setcanceltype(int type, int *old_type);
+#undef pthread_setcanceltype
+#define pthread_setcanceltype pte_conformance_setcanceltype
+#endif
+
+/* The library provides these as cancellation points. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+unsigned int vsleep(unsigned int seconds);
+int vusleep(unsigned int microseconds);
+#ifdef __cplusplus
+}
+#endif
+#define sleep vsleep
+#define usleep vusleep
+
 #undef PTHREAD_SCOPE_PROCESS
 #undef PTHREAD_SCOPE_SYSTEM
 #undef PTHREAD_INHERIT_SCHED
@@ -189,6 +227,7 @@ long pte_conformance_sysconf(int name);
 #undef PTHREAD_THREADS_MAX
 #undef SEM_NSEMS_MAX
 #undef SEM_VALUE_MAX
+#undef SEM_FAILED
 #undef SCHED_OTHER
 #undef SCHED_FIFO
 #undef SCHED_RR
@@ -199,6 +238,9 @@ long pte_conformance_sysconf(int name);
 #undef CPU_ISSET
 #undef CPU_COUNT
 #undef CPU_EQUAL
+#undef CPU_AND
+#undef CPU_OR
+#undef CPU_XOR
 #undef pthread_cleanup_push
 #undef pthread_cleanup_pop
 
@@ -233,11 +275,17 @@ long pte_conformance_sysconf(int name);
 #define PTHREAD_THREADS_MAX 2019
 #define SEM_NSEMS_MAX 1024
 #define SEM_VALUE_MAX PTE_SEM_VALUE_MAX
+#define SEM_FAILED PTE_SEM_FAILED
 #define SCHED_OTHER PTE_SCHED_OTHER
+#ifdef PTE_CONFORMANCE_ANY_POLICY
+#define SCHED_FIFO PTE_SCHED_OTHER
+#define SCHED_RR PTE_SCHED_OTHER
+#else
 #define SCHED_FIFO PTE_SCHED_FIFO
 #define SCHED_RR PTE_SCHED_RR
-#define CPU_SETSIZE 3
-#define CPU_ZERO(set) (*(set) = 0)
+#endif
+#define CPU_SETSIZE 32
+#define CPU_ZERO(set) ((void)(*(set) = 0))
 #define CPU_SET(cpu, set) \
     ((void)((unsigned int)(cpu) < CPU_SETSIZE \
                 ? (*(set) |= (int)(1U << (unsigned int)(cpu))) \
@@ -249,9 +297,14 @@ long pte_conformance_sysconf(int name);
 #define CPU_ISSET(cpu, set) \
     ((unsigned int)(cpu) < CPU_SETSIZE && \
      ((*(set) & (int)(1U << (unsigned int)(cpu))) != 0))
-#define CPU_COUNT(set) \
-    (((*(set) & 1) != 0) + ((*(set) & 2) != 0) + ((*(set) & 4) != 0))
+#define CPU_COUNT(set) __builtin_popcount((unsigned int)*(set))
 #define CPU_EQUAL(first, second) (*(first) == *(second))
+#define CPU_AND(result, first, second) \
+    ((void)(*(result) = *(first) & *(second)))
+#define CPU_OR(result, first, second) \
+    ((void)(*(result) = *(first) | *(second)))
+#define CPU_XOR(result, first, second) \
+    ((void)(*(result) = *(first) ^ *(second)))
 
 #define PTE_CONFORMANCE_JOIN_INNER(first, second) first##second
 #define PTE_CONFORMANCE_JOIN(first, second) \

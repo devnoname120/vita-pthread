@@ -35,7 +35,9 @@ struct pte_sce_stub_state {
 
     SceKernelThreadInfo thread_info;
     SceKernelMutexInfo mutex_info;
-    SceKernelRWLockInfo rwlock_info;
+    int last_ceiling;
+    int reent_deletions;
+    unsigned int missing_pthread_data;
 };
 
 extern struct pte_sce_stub_state pte_sce_stub;

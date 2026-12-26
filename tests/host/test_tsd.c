@@ -321,29 +321,26 @@ static int tsd_multiple_key_traversal(void)
     return 0;
 }
 
-static int tsd_bounded_nonrecycled_exhaustion(void)
+static int tsd_exhaustion_ends_when_keys_are_deleted(void)
 {
     pte_pthread_key_t key = NULL;
-    size_t expected_remaining = PTE_PTHREAD_KEYS_MAX - created_key_count;
     size_t index;
     size_t other;
 
-    for (index = 0; index < expected_remaining; ++index)
+    /* Earlier cases deleted their keys, so every slot is available again. */
+    created_key_count = 0;
+    for (index = 0; index < (size_t)PTE_PTHREAD_KEYS_MAX; ++index)
         PTE_EXPECT_EQ(create_key(&key, NULL), 0);
-    PTE_EXPECT_EQ(created_key_count, (size_t)PTE_PTHREAD_KEYS_MAX);
     PTE_EXPECT_EQ(PTE_API(pthread_key_create)(&key, NULL), EAGAIN);
     for (index = 0; index < created_key_count; ++index) {
         PTE_EXPECT_TRUE(created_keys[index] != NULL);
         for (other = index + 1U; other < created_key_count; ++other)
             PTE_EXPECT_TRUE(created_keys[index] != created_keys[other]);
     }
-    for (index = 0; index < created_key_count; ++index) {
-        int result = PTE_API(pthread_key_delete)(created_keys[index]);
-
-        if (result != 0 && result != EINVAL)
-            return result;
-    }
-    PTE_EXPECT_EQ(PTE_API(pthread_key_create)(&key, NULL), EAGAIN);
+    for (index = 0; index < created_key_count; ++index)
+        PTE_EXPECT_EQ(PTE_API(pthread_key_delete)(created_keys[index]), 0);
+    PTE_EXPECT_EQ(PTE_API(pthread_key_create)(&key, NULL), 0);
+    PTE_EXPECT_EQ(PTE_API(pthread_key_delete)(key), 0);
     return 0;
 }
 
@@ -365,5 +362,5 @@ int test_tsd_suite(void)
     result = tsd_multiple_key_traversal();
     if (result != 0)
         return result;
-    return tsd_bounded_nonrecycled_exhaustion();
+    return tsd_exhaustion_ends_when_keys_are_deleted();
 }

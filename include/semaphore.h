@@ -20,6 +20,10 @@
 
 typedef struct sem_t_ *sem_t;
 
+#ifndef SEM_FAILED
+#define SEM_FAILED ((sem_t *)0)
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -31,7 +35,9 @@ int sem_wait(sem_t *sem);
 int sem_timedwait(sem_t *sem, const struct timespec *absolute);
 int sem_post(sem_t *sem);
 int sem_post_multiple(sem_t *sem, int count);
-int sem_open(const char *name, int oflag, mode_t mode, unsigned int value);
+/* Names are known within this process only.  With O_CREAT, a mode_t and an
+ * unsigned int with the initial value follow. */
+sem_t *sem_open(const char *name, int oflag, ...);
 int sem_close(sem_t *sem);
 int sem_unlink(const char *name);
 int sem_getvalue(sem_t *sem, int *value);

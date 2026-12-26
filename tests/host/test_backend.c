@@ -108,60 +108,6 @@ static int backend_thread_wait_reports_completion(void)
     return 0;
 }
 
-struct reader_probe {
-    pte_os_uid_t lock;
-    atomic_int active;
-    atomic_int overlap;
-};
-
-static int reader_entry(size_t args, void *argp)
-{
-    struct reader_probe *probe;
-    int active;
-
-    PTE_EXPECT_EQ(args, sizeof(probe));
-    memcpy(&probe, argp, sizeof(probe));
-    PTE_EXPECT_EQ(pte_os_rwlock_read_lock(probe->lock, NULL), PTE_OS_OK);
-    active = atomic_fetch_add_explicit(&probe->active, 1, memory_order_acq_rel) + 1;
-    if (active > 1)
-        atomic_store_explicit(&probe->overlap, 1, memory_order_release);
-    PTE_EXPECT_EQ(pte_os_delay_us(2000), PTE_OS_OK);
-    atomic_fetch_sub_explicit(&probe->active, 1, memory_order_acq_rel);
-    PTE_EXPECT_EQ(pte_os_rwlock_read_unlock(probe->lock), PTE_OS_OK);
-    return 0;
-}
-
-static int backend_rwlock_allows_parallel_readers(void)
-{
-    struct reader_probe probe;
-    struct reader_probe *probe_pointer = &probe;
-    pte_os_uid_t threads[4];
-    size_t i;
-
-    probe.lock = pte_os_rwlock_create("readers", 0);
-    PTE_EXPECT_TRUE(probe.lock > 0);
-    atomic_init(&probe.active, 0);
-    atomic_init(&probe.overlap, 0);
-
-    for (i = 0; i < 4; ++i) {
-        threads[i] = pte_os_thread_create("reader", reader_entry,
-                                          160, 64 * 1024, 0, 0);
-        PTE_EXPECT_TRUE(threads[i] > 0);
-        PTE_EXPECT_EQ(pte_os_thread_start(threads[i], sizeof(probe_pointer),
-                                          &probe_pointer),
-                      PTE_OS_OK);
-    }
-
-    for (i = 0; i < 4; ++i) {
-        PTE_EXPECT_EQ(pte_os_thread_wait(threads[i], NULL, NULL), PTE_OS_OK);
-        PTE_EXPECT_EQ(pte_os_thread_delete(threads[i]), PTE_OS_OK);
-    }
-
-    PTE_EXPECT_EQ(atomic_load_explicit(&probe.overlap, memory_order_acquire), 1);
-    PTE_EXPECT_EQ(pte_os_rwlock_delete(probe.lock), PTE_OS_OK);
-    return 0;
-}
-
 int test_backend_suite(void)
 {
     int result;
@@ -175,8 +121,5 @@ int test_backend_suite(void)
     result = backend_event_wait_clears_only_requested_bits();
     if (result != 0)
         return result;
-    result = backend_thread_wait_reports_completion();
-    if (result != 0)
-        return result;
-    return backend_rwlock_allows_parallel_readers();
+    return backend_thread_wait_reports_completion();
 }

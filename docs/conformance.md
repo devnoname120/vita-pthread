@@ -26,8 +26,8 @@ are not copied into this repository and are not patched by the harness.
 checkout to have no tracked modifications.
 
 The Bytecode Alliance tree descends from the Open POSIX suite and overlaps
-substantially with the LTP copy. The 782 host executions below are therefore two
-pinned inventories, not 782 independent specifications.
+substantially with the LTP copy. The 1,084 host executions below are therefore
+two pinned inventories, not 1,084 independent specifications.
 
 ## Host harness isolation
 
@@ -44,6 +44,7 @@ This separation is important:
   an unsupported call cannot silently fall through to glibc;
 - `sysconf()` reports Vita's actual optional-feature boundary rather than the
   Linux host's capabilities;
+- all interfaces that start with `pthread_`, `sem_`, or `sched_` are included;
 - each test runs in its own process group with a bounded timeout;
 - compile output, raw process result, source hash, classification, and rationale
   are emitted as JSON.
@@ -51,72 +52,84 @@ This separation is important:
 The relevant entry points are:
 
 ```sh
-./tools/conformance/run-host.sh \
-  --suite ltp-open-posix \
-  --families pthread \
-  --output build/conformance/ltp-pthread
+for adaptation in "" policy deferred; do
+    ./tools/conformance/run-host.sh --suite ltp-open-posix \
+        ${adaptation:+--adapt $adaptation} \
+        --output "build/conformance/ltp-run${adaptation:+-$adaptation}"
+done
 
 python3 tools/conformance/classify_open_posix.py \
-  --suite ltp-open-posix \
-  --results build/conformance/ltp-pthread/results.json \
-  --output build/conformance/ltp-classified
+    --suite ltp-open-posix \
+    --results build/conformance/ltp-run/results.json \
+    --adapted policy=build/conformance/ltp-run-policy/results.json \
+    --adapted deferred=build/conformance/ltp-run-deferred/results.json \
+    --output build/conformance/ltp-classified
 ```
 
 Use `--suite bytecode-open-posix` for the second pinned inventory.
 
-## Classification model
+## Classification
 
-Every test receives one of these final categories:
+A test that passes counts as passed. Every other one needs an entry of its own in
+`tools/conformance/open-posix-decisions.json`, with the reason. No rule excuses
+whole groups of tests. The classifier fails when a test has no entry, and reports
+entries whose test passes by now, so an exclusion cannot outlive its reason.
+
+Two kinds of tests are run a second time with one thing replaced, because they
+refuse to start on this library although they check something else:
+
+- `policy`: tests that use `SCHED_FIFO` or `SCHED_RR` get `SCHED_OTHER`;
+- `deferred`: tests that ask for asynchronous cancellation get deferred
+  cancellation.
+
+These are never counted as plain passes.
 
 | Category | Meaning |
 |---|---|
-| `applicable-pass` | The unmodified external semantic assertion compiled and passed |
-| `build-only-pass` | The upstream source is explicitly compile-only and compiled successfully |
-| `genuine-failure-fixed` | The test exposed a project defect; a deterministic project regression demonstrated RED and GREEN |
-| `robustness-failure-fixed` | A non-normative or defensive test exposed unsafe object handling; the behavior was hardened and regression-tested |
-| `intentional-unsupported` | The assertion requires a documented unsupported or absent optional Vita facility |
-| `documented-deviation` | The implementation deliberately chooses stricter behavior where POSIX permits blocking or leaves behavior undefined |
-| `platform-specific-assumption` | The assertion is explicitly speculative or depends on behavior not required by POSIX |
-| `upstream-test-defect` | The pinned source cannot test its stated assertion correctly |
-| `harness-limitation` | The host process cannot reproduce a Vita runtime boundary without changing the external assertion |
-
-Both inventories reached zero unclassified tests.
+| `pass` | The unmodified test passes |
+| `pass-after-fix` | It passes, and once showed a defect that a project test covers now |
+| `adapted-pass` | It passes with one of the two replacements only |
+| `build-only-pass` | It only has to compile, and does |
+| `unsupported-on-vita` | It needs something that the kernel does not offer to user code, such as signals, `fork`, or a second process |
+| `not-provided` | It needs an optional facility that neither this library nor VitaSDK's has, such as priority-inheriting mutexes |
+| `test-assumption` | It expects something that POSIX leaves open, and the library does something else |
+| `upstream-test-defect` | The test is wrong or has a race of its own |
+| `host-limitation` | Only the host run cannot do it |
+| `proves-nothing` | It passes whatever the library does |
 
 ## Host results
 
-### LTP Open POSIX inventory
+| Category | LTP | Bytecode Alliance |
+|---|---:|---:|
+| `pass` | 340 | 335 |
+| `pass-after-fix` | 15 | 14 |
+| `adapted-pass` | 15 | 14 |
+| `build-only-pass` | 3 | 2 |
+| `unsupported-on-vita` | 66 | 70 |
+| `not-provided` | 68 | 63 |
+| `test-assumption` | 13 | 9 |
+| `upstream-test-defect` | 3 | 44 |
+| `host-limitation` | 2 | 4 |
+| `proves-nothing` | 2 | 2 |
+| **Total** | **527** | **557** |
+| **Unclassified** | **0** | **0** |
 
-| Category | Count |
-|---|---:|
-| Applicable pass | 189 |
-| Build-only pass | 3 |
-| Genuine failure fixed | 5 |
-| Intentional unsupported | 185 |
-| Upstream test defect | 3 |
-| Harness limitation | 2 |
-| Documented deviation | 1 |
-| **Total** | **388** |
+Earlier versions of this report covered 782 tests, without `sem_` and `sched_`,
+and excluded 368 of them by keywords in the source. That hid tests that could
+pass and functions that could be supported. Each test was then looked at by
+itself. What came out of it:
 
-### Bytecode Alliance inventory
-
-| Category | Count |
-|---|---:|
-| Applicable pass | 186 |
-| Build-only pass | 2 |
-| Genuine failure fixed | 5 |
-| Robustness failure fixed | 2 |
-| Intentional unsupported | 184 |
-| Upstream test defect | 11 |
-| Platform-specific assumption | 2 |
-| Harness limitation | 1 |
-| Documented deviation | 1 |
-| **Total** | **394** |
-
-The high unsupported count reflects repeated assertions around the same optional
-facilities: asynchronous cancellation, process-shared synchronization,
-per-thread POSIX signals, fork handlers, FIFO/RR scheduling, priority protocols,
-thread CPU clocks, and caller-selected stack addresses. It is not 369 distinct
-missing implementation subsystems.
+- process-shared attributes and semaphores are accepted, as with VitaSDK's
+  library, instead of being refused;
+- a normal mutex and a spinlock can be unlocked by any thread, and locking a
+  normal mutex twice waits instead of returning `EDEADLK`, as with VitaSDK's
+  library, glibc, and Bionic;
+- `pthread_sigmask` keeps a mask for each thread;
+- stacks provided by the program, `pthread_getattr_np`, and guards of up to one
+  page work;
+- named semaphores work within the process;
+- `sleep` and `usleep` are cancellation points;
+- threads inherit the floating-point modes and the signal mask of their creator.
 
 ## Defects found and fixed
 
@@ -154,22 +167,17 @@ destruction first resolves the handle through the registry. Deterministic
 project regressions and Bytecode tests `pthread_barrier_init/4-1` and
 `pthread_barrier_wait/6-1` pass.
 
-## Non-defect classifications
+## What stays excluded
 
-Examples recorded in the machine report include:
+Most of it comes down to a few facts about the Vita:
 
-- LTP condition, rwlock, and spinlock sources whose cleanup paths contradict
-  their own stated acceptable result;
-- Bytecode/WASI-edited sources with undeclared signal or scheduling variables,
-  an `int` passed as a `void **` join-result destination on a 64-bit host, or an
-  uninitialized absolute deadline;
-- cancellation tests that block in the host libc `sleep()` implementation,
-  which cannot become a cancellation point in the prefixed pthread library;
-- the documented normal-mutex self-lock deviation, where `vita-pthread` returns
-  `EDEADLK` instead of entering the permitted unrecoverable deadlock.
-
-These cases are not counted as applicable passes, and they are not hidden as
-generic skips.
+- user code cannot interrupt a thread, so there are no POSIX signals and no
+  asynchronous cancellation;
+- a title has one process and no `fork`;
+- threads have no time slices, so `SCHED_RR` has no meaning, and the other
+  policies are refused, as with VitaSDK's library;
+- priority protocols, robust mutexes, and CPU clocks of threads are missing from
+  VitaSDK's headers as well.
 
 ## Vita external subset
 
@@ -211,6 +219,11 @@ VPK SHA-256:     906220d75155aa0023808eb87b7774c42e0578003351b73949834dd10ddf5d1
 Manifest SHA-256:f7965e4042ae5a33eef5d7dbd19484792d615913c22e1ff4deffbf0af45b063b
 ```
 
+The Vita3K and devkit results below were recorded before the changes described
+in `hardening.md` and have not been repeated. The host inventories were. All
+tests that build for the Vita have also run in an emulator, with this library and
+with VitaSDK's; see `comparison.md`.
+
 ## Vita3K result
 
 The final hashed inventory ran with Vita3K
@@ -243,7 +256,7 @@ The CP controller confirmed that the target was powered off after the run.
 
 ## Machine-readable evidence
 
-`docs/conformance-results.json` contains all 782 host records and all 34 runtime
+`docs/conformance-results.json` contains all 1,084 host records and all 34 runtime
 records, including source hashes, raw compile/run status, final category,
 rationale, SELF hashes, and Vita3K/devkit exit data. Regenerate it after running
 the inventories and both runtime subsets:
@@ -252,6 +265,8 @@ the inventories and both runtime subsets:
 python3 tools/conformance/export_report.py
 ```
 
+`--host-only` replaces the host records and keeps the rest.
+
 ## Interpretation and residual limits
 
 The external evidence materially increases confidence in the supported pthread
@@ -259,7 +274,7 @@ surface, but it does not establish universal POSIX certification:
 
 - many optional POSIX facilities are intentionally unavailable on Vita;
 - the two inventories substantially overlap;
-- the hardware subset contains 34 portable tests rather than all 782 host
+- the hardware subset contains 34 portable tests rather than all 1,084 host
   executions;
 - only one Vita3K build and one firmware-3.65 devkit were exercised;
 - native host libc calls cannot participate in the prefixed library's deferred

@@ -26,6 +26,8 @@ typedef _Atomic uint64_t atomic_uint_fast64_t;
     __c11_atomic_fetch_add((object), (operand), (order))
 #define atomic_fetch_sub_explicit(object, operand, order) \
     __c11_atomic_fetch_sub((object), (operand), (order))
+#define atomic_exchange_explicit(object, desired, order) \
+    __c11_atomic_exchange((object), (desired), (order))
 #define atomic_compare_exchange_strong_explicit( \
     object, expected, desired, success, failure) \
     __c11_atomic_compare_exchange_strong( \

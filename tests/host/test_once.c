@@ -331,10 +331,12 @@ static int once_retries_transient_wake_failure(void)
                       &waiter_thread, NULL, once_worker_start, &waiter),
                   0);
     PTE_EXPECT_EQ(wait_for_once_count(&control, 1U), 0);
+    PTE_EXPECT_EQ(pte_host_wait_for_sleepers(1), 0);
     pte_host_fail_next_event_set(PTE_OS_ERROR_GENERIC);
     atomic_store_explicit(&once_initializer_gate, 1, memory_order_release);
     PTE_EXPECT_EQ(PTE_API(pthread_join)(initializer_thread, NULL), 0);
     PTE_EXPECT_EQ(PTE_API(pthread_join)(waiter_thread, NULL), 0);
+    PTE_EXPECT_EQ(pte_host_event_set_failure_is_armed(), 0);
     PTE_EXPECT_EQ(initializer.result, 0);
     PTE_EXPECT_EQ(waiter.result, 0);
     PTE_EXPECT_EQ(atomic_load_explicit(&once_successes,

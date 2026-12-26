@@ -148,7 +148,7 @@ static int attributes_validate_defaults_and_mutations(void)
     PTE_EXPECT_EQ(PTE_API(pthread_attr_getdetachstate)(&attr, &value), 0);
     PTE_EXPECT_EQ(value, PTE_PTHREAD_CREATE_JOINABLE);
     PTE_EXPECT_EQ(PTE_API(pthread_attr_getstacksize)(&attr, &size), 0);
-    PTE_EXPECT_EQ(size, 0);
+    PTE_EXPECT_EQ(size, PTE_PTHREAD_STACK_MIN);
     PTE_EXPECT_EQ(PTE_API(pthread_attr_getschedparam)(&attr, &param), 0);
     PTE_EXPECT_EQ(param.sched_priority, PTE_PTHREAD_PRIORITY_DEFAULT);
     PTE_EXPECT_EQ(PTE_API(pthread_attr_getschedpolicy)(&attr, &value), 0);
@@ -157,8 +157,9 @@ static int attributes_validate_defaults_and_mutations(void)
     PTE_EXPECT_EQ(value, PTE_PTHREAD_EXPLICIT_SCHED);
     PTE_EXPECT_EQ(PTE_API(pthread_attr_getscope)(&attr, &value), 0);
     PTE_EXPECT_EQ(value, PTE_PTHREAD_SCOPE_SYSTEM);
+    /* The kernel provides one page. */
     PTE_EXPECT_EQ(PTE_API(pthread_attr_getguardsize)(&attr, &size), 0);
-    PTE_EXPECT_EQ(size, 0);
+    PTE_EXPECT_EQ(size, 4096);
 
     PTE_EXPECT_EQ(PTE_API(pthread_attr_setdetachstate)(
                       &attr, PTE_PTHREAD_CREATE_DETACHED),
@@ -209,14 +210,18 @@ static int unsupported_creation_attributes_fail(void)
     pte_pthread_t thread = 0;
 
     PTE_EXPECT_EQ(PTE_API(pthread_attr_init)(&attr), 0);
-    PTE_EXPECT_EQ(PTE_API(pthread_attr_setguardsize)(&attr, 4096), 0);
+    PTE_EXPECT_EQ(PTE_API(pthread_attr_setguardsize)(&attr, 4097), 0);
     PTE_EXPECT_EQ(PTE_API(pthread_create)(
                       &thread, &attr, return_argument, NULL),
                   ENOTSUP);
-    PTE_EXPECT_EQ(PTE_API(pthread_attr_setguardsize)(&attr, 0), 0);
-    PTE_EXPECT_EQ(PTE_API(pthread_attr_setstack)(
-                      &attr, (void *)(uintptr_t)0x1000,
-                      PTE_PTHREAD_STACK_MIN),
+    PTE_EXPECT_EQ(PTE_API(pthread_attr_setguardsize)(&attr, 4096), 0);
+    PTE_EXPECT_EQ(PTE_API(pthread_create)(
+                      &thread, &attr, return_argument, NULL),
+                  0);
+    PTE_EXPECT_EQ(PTE_API(pthread_join)(thread, NULL), 0);
+    /* This does not say which end of the stack it means. */
+    PTE_EXPECT_EQ(PTE_API(pthread_attr_setstackaddr)(
+                      &attr, (void *)(uintptr_t)0x1000),
                   0);
     PTE_EXPECT_EQ(PTE_API(pthread_create)(
                       &thread, &attr, return_argument, NULL),

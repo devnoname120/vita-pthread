@@ -16,7 +16,6 @@ struct init_probe {
     atomic_int go;
     pte_os_uid_t registry_mutex[INIT_WORKERS];
     pte_os_uid_t key_mutex[INIT_WORKERS];
-    pte_os_uid_t once_mutex[INIT_WORKERS];
 };
 
 struct init_argument {
@@ -37,7 +36,6 @@ static int init_worker(size_t size, void *data)
     argument.probe->registry_mutex[argument.index] =
         pte_runtime_registry_mutex();
     argument.probe->key_mutex[argument.index] = pte_runtime_key_mutex();
-    argument.probe->once_mutex[argument.index] = pte_runtime_once_mutex();
     return 0;
 }
 
@@ -73,11 +71,9 @@ static int concurrent_initialization_creates_one_runtime(void)
 
     PTE_EXPECT_TRUE(probe.registry_mutex[0] > 0);
     PTE_EXPECT_TRUE(probe.key_mutex[0] > 0);
-    PTE_EXPECT_TRUE(probe.once_mutex[0] > 0);
     for (i = 1; i < INIT_WORKERS; ++i) {
         PTE_EXPECT_EQ(probe.registry_mutex[i], probe.registry_mutex[0]);
         PTE_EXPECT_EQ(probe.key_mutex[i], probe.key_mutex[0]);
-        PTE_EXPECT_EQ(probe.once_mutex[i], probe.once_mutex[0]);
     }
     return 0;
 }

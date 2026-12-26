@@ -32,7 +32,7 @@ int pte_abi_header_cpp()
 {
     int (*create_fn)(pthread_t *, const pthread_attr_t *,
                      void *(*)(void *), void *) = pthread_create;
-    int (*sem_open_fn)(const char *, int, mode_t, unsigned int) = sem_open;
+    sem_t *(*sem_open_fn)(const char *, int, ...) = sem_open;
 
     (void)create_fn;
     (void)sem_open_fn;

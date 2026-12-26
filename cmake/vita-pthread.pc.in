@@ -1,0 +1,11 @@
+prefix=@CMAKE_INSTALL_PREFIX@
+exec_prefix=${prefix}
+libdir=${prefix}/lib/vita-pthread
+includedir=${prefix}/include/vita-pthread
+
+Name: vita-pthread
+Description: POSIX threads for PS Vita, used instead of VitaSDK's own
+URL: https://github.com/devnoname120/vita-pthread
+Version: @PROJECT_VERSION@
+Libs: -L${libdir} -Wl,-u,pthread_cancel -lpthread -lSceKernelThreadMgr_stub -lSceProcessmgr_stub
+Cflags: -I${includedir}

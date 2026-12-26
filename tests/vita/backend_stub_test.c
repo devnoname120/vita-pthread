@@ -70,7 +70,7 @@ static int test_thread_translation(void)
                  PTE_OS_ERROR_INVALID);
 
     PTE_CHECK_EQ(pte_os_thread_create("invalid", pte_stub_entry, 159,
-                                      65536U, 0U, 8),
+                                      65536U, 0U, 16),
                  PTE_OS_ERROR_INVALID_AFFINITY);
     PTE_CHECK_EQ(pte_os_thread_create("invalid", pte_stub_entry, 159,
                                       (size_t)UINT32_MAX + 1U, 0U, 0),
@@ -122,6 +122,9 @@ static int test_thread_translation(void)
     pte_sce_stub.thread_info.stackSize = 65536;
     pte_sce_stub.thread_info.currentCpuAffinityMask =
         SCE_KERNEL_CPU_MASK_USER_0 | SCE_KERNEL_CPU_MASK_SYSTEM;
+    PTE_CHECK_EQ(pte_os_thread_get_info(thread, &info), PTE_OS_OK);
+    PTE_CHECK_EQ(info.affinity, 9);
+    pte_sce_stub.thread_info.currentCpuAffinityMask = 0x00100000;
     PTE_CHECK_EQ(pte_os_thread_get_info(thread, &info),
                  PTE_OS_ERROR_INVALID_AFFINITY);
 
@@ -131,13 +134,17 @@ static int test_thread_translation(void)
     PTE_CHECK_EQ(pte_sce_stub.last_affinity,
                  SCE_KERNEL_CPU_MASK_USER_0 |
                      SCE_KERNEL_CPU_MASK_USER_1);
-    PTE_CHECK_EQ(pte_os_thread_change_affinity(thread, 8),
+    PTE_CHECK_EQ(pte_os_thread_change_affinity(thread, 8), PTE_OS_OK);
+    PTE_CHECK_EQ(pte_sce_stub.last_affinity, SCE_KERNEL_CPU_MASK_SYSTEM);
+    PTE_CHECK_EQ(pte_os_thread_change_affinity(thread, 16),
                  PTE_OS_ERROR_INVALID_AFFINITY);
     pte_sce_stub.current_affinity = SCE_KERNEL_CPU_MASK_USER_0 |
                                     SCE_KERNEL_CPU_MASK_USER_2;
     PTE_CHECK_EQ(pte_os_thread_get_affinity(thread), 5);
     pte_sce_stub.current_affinity =
         SCE_KERNEL_CPU_MASK_USER_0 | SCE_KERNEL_CPU_MASK_SYSTEM;
+    PTE_CHECK_EQ(pte_os_thread_get_affinity(thread), 9);
+    pte_sce_stub.current_affinity = 0x00100000;
     PTE_CHECK_EQ(pte_os_thread_get_affinity(thread),
                  PTE_OS_ERROR_INVALID_AFFINITY);
     pte_sce_stub.current_priority = 137;
@@ -162,17 +169,11 @@ static int test_error_translation(void)
         {SCE_KERNEL_ERROR_EVF_COND, PTE_OS_ERROR_BUSY},
         {SCE_KERNEL_ERROR_EVF_MULTI, PTE_OS_ERROR_BUSY},
         {SCE_KERNEL_ERROR_MUTEX_FAILED_TO_OWN, PTE_OS_ERROR_BUSY},
-        {SCE_KERNEL_ERROR_RW_LOCK_FAILED_TO_LOCK, PTE_OS_ERROR_BUSY},
         {SCE_KERNEL_ERROR_MUTEX_NOT_OWNED, PTE_OS_ERROR_NOT_OWNER},
-        {SCE_KERNEL_ERROR_RW_LOCK_FAILED_TO_UNLOCK,
-         PTE_OS_ERROR_NOT_OWNER},
         {SCE_KERNEL_ERROR_MUTEX_RECURSIVE, PTE_OS_ERROR_RECURSIVE},
-        {SCE_KERNEL_ERROR_RW_LOCK_RECURSIVE, PTE_OS_ERROR_RECURSIVE},
         {SCE_KERNEL_ERROR_MUTEX_LOCK_OVF, PTE_OS_ERROR_OVERFLOW},
-        {SCE_KERNEL_ERROR_RW_LOCK_LOCK_OVF, PTE_OS_ERROR_OVERFLOW},
         {SCE_KERNEL_ERROR_CAN_NOT_WAIT, PTE_OS_ERROR_CANNOT_WAIT},
         {SCE_KERNEL_ERROR_UNKNOWN_MUTEX_ID, PTE_OS_ERROR_NOT_FOUND},
-        {SCE_KERNEL_ERROR_UNKNOWN_RW_LOCK_ID, PTE_OS_ERROR_NOT_FOUND},
         {SCE_KERNEL_ERROR_WAIT_DELETE, PTE_OS_ERROR_DELETED},
         {SCE_KERNEL_ERROR_WAIT_CANCEL, PTE_OS_ERROR_DELETED},
         {SCE_KERNEL_ERROR_DORMANT, PTE_OS_ERROR_DORMANT},
@@ -193,20 +194,18 @@ static int test_error_translation(void)
     for (index = 0U; index < sizeof(cases) / sizeof(cases[0]); ++index) {
         pte_sce_stub_reset();
         pte_sce_stub.forced_result = (int)cases[index].sce_error;
-        PTE_CHECK_EQ(pte_os_mutex_try_lock(0x101, 1),
+        PTE_CHECK_EQ(pte_os_mutex_unlock(0x101, 1),
                      cases[index].pte_error);
     }
     pte_sce_stub_reset();
     pte_sce_stub.forced_result = (int)0x81234567U;
-    PTE_CHECK_EQ(pte_os_mutex_try_lock(0x101, 1),
+    PTE_CHECK_EQ(pte_os_mutex_unlock(0x101, 1),
                  PTE_OS_ERROR_GENERIC);
     return 0;
 }
 
 static int test_sync_translation(void)
 {
-    struct pte_os_mutex_info mutex_info;
-    struct pte_os_rwlock_info rwlock_info;
     uint32_t bits = 0U;
     uint32_t timeout = 9U;
     pte_os_uid_t object;
@@ -214,7 +213,9 @@ static int test_sync_translation(void)
     pte_sce_stub_reset();
     object = pte_os_mutex_create("mutex", PTE_OS_MUTEX_RECURSIVE, 0);
     PTE_CHECK_EQ(object, 0x101);
-    PTE_CHECK_EQ(pte_sce_stub.last_attr, SCE_KERNEL_MUTEX_ATTR_RECURSIVE);
+    PTE_CHECK_EQ(pte_sce_stub.last_attr, SCE_KERNEL_MUTEX_ATTR_RECURSIVE |
+                                             SCE_KERNEL_MUTEX_ATTR_CEILING);
+    PTE_CHECK_EQ(pte_sce_stub.last_ceiling, 64);
     PTE_CHECK_EQ(pte_os_mutex_create(NULL, 0U, 0),
                  PTE_OS_ERROR_INVALID);
     PTE_CHECK_EQ(pte_os_mutex_create("invalid", 0x80U, 0),
@@ -223,22 +224,8 @@ static int test_sync_translation(void)
     PTE_CHECK_EQ(pte_sce_stub.last_uid, object);
     PTE_CHECK_EQ(pte_sce_stub.last_count, 2);
     PTE_CHECK_EQ(timeout, 8U);
-    PTE_CHECK_EQ(pte_os_mutex_try_lock(object, 1), PTE_OS_OK);
-    PTE_CHECK_EQ(pte_sce_stub.last_count, 1);
     PTE_CHECK_EQ(pte_os_mutex_unlock(object, 1), PTE_OS_OK);
     PTE_CHECK_EQ(pte_sce_stub.last_count, 1);
-    pte_sce_stub.mutex_info.currentCount = 3;
-    pte_sce_stub.mutex_info.currentOwnerId = 0x303;
-    pte_sce_stub.mutex_info.numWaitThreads = 4;
-    PTE_CHECK_EQ(pte_os_mutex_get_info(object, &mutex_info), PTE_OS_OK);
-    PTE_CHECK_EQ(mutex_info.lock_count, 3);
-    PTE_CHECK_EQ(mutex_info.owner, 0x303);
-    PTE_CHECK_EQ(mutex_info.waiters, 4);
-    PTE_CHECK_EQ(pte_os_mutex_get_info(object, NULL),
-                 PTE_OS_ERROR_INVALID);
-    pte_sce_stub.mutex_info.numWaitThreads = -1;
-    PTE_CHECK_EQ(pte_os_mutex_get_info(object, &mutex_info),
-                 PTE_OS_ERROR_GENERIC);
     PTE_CHECK_EQ(pte_os_mutex_delete(object), PTE_OS_OK);
     PTE_CHECK_EQ(pte_sce_stub.last_uid, object);
 
@@ -271,37 +258,6 @@ static int test_sync_translation(void)
     PTE_CHECK_EQ(pte_sce_stub.last_mode,
                  SCE_EVENT_WAITOR | SCE_EVENT_WAITCLEAR_PAT);
     PTE_CHECK_EQ(pte_os_event_delete(object), PTE_OS_OK);
-    PTE_CHECK_EQ(pte_sce_stub.last_uid, object);
-
-    object = pte_os_rwlock_create("rwlock", 0U);
-    PTE_CHECK_EQ(object, 0x101);
-    PTE_CHECK_EQ(pte_sce_stub.last_attr, 0U);
-    PTE_CHECK_EQ(pte_os_rwlock_create("invalid", 0x80U),
-                 PTE_OS_ERROR_INVALID);
-    PTE_CHECK_EQ(pte_os_rwlock_create(NULL, 0U),
-                 PTE_OS_ERROR_INVALID);
-    timeout = 11U;
-    PTE_CHECK_EQ(pte_os_rwlock_read_lock(object, &timeout), PTE_OS_OK);
-    PTE_CHECK_EQ(timeout, 10U);
-    timeout = 13U;
-    PTE_CHECK_EQ(pte_os_rwlock_write_lock(object, &timeout), PTE_OS_OK);
-    PTE_CHECK_EQ(timeout, 12U);
-    PTE_CHECK_EQ(pte_os_rwlock_try_read_lock(object), PTE_OS_OK);
-    PTE_CHECK_EQ(pte_os_rwlock_try_write_lock(object), PTE_OS_OK);
-    PTE_CHECK_EQ(pte_os_rwlock_read_unlock(object), PTE_OS_OK);
-    PTE_CHECK_EQ(pte_os_rwlock_write_unlock(object), PTE_OS_OK);
-    pte_sce_stub.rwlock_info.lockCount = -2;
-    pte_sce_stub.rwlock_info.writeOwnerId = 0x404;
-    pte_sce_stub.rwlock_info.numReadWaitThreads = 5U;
-    pte_sce_stub.rwlock_info.numWriteWaitThreads = 6U;
-    PTE_CHECK_EQ(pte_os_rwlock_get_info(object, &rwlock_info), PTE_OS_OK);
-    PTE_CHECK_EQ(rwlock_info.lock_count, -2);
-    PTE_CHECK_EQ(rwlock_info.write_owner, 0x404);
-    PTE_CHECK_EQ(rwlock_info.read_waiters, 5);
-    PTE_CHECK_EQ(rwlock_info.write_waiters, 6);
-    PTE_CHECK_EQ(pte_os_rwlock_get_info(object, NULL),
-                 PTE_OS_ERROR_INVALID);
-    PTE_CHECK_EQ(pte_os_rwlock_delete(object), PTE_OS_OK);
     PTE_CHECK_EQ(pte_sce_stub.last_uid, object);
     return 0;
 }
@@ -351,6 +307,15 @@ static int test_clock_cache_and_yield(void)
     pte_os_thread_cache_set(&marker);
     PTE_CHECK_TRUE(pte_os_thread_cache_get() == &marker);
     PTE_CHECK_EQ(pte_sce_stub.pthread_slot_thread, 0);
+    /* newlib fails once with an offset from NULL when its table is full. */
+    pte_sce_stub.missing_pthread_data = 1U;
+    PTE_CHECK_TRUE(pte_os_thread_cache_get() == &marker);
+    PTE_CHECK_EQ(pte_sce_stub.missing_pthread_data, 0U);
+    pte_sce_stub.missing_pthread_data = 2U;
+    PTE_CHECK_TRUE(pte_os_thread_cache_get() == NULL);
+    pte_sce_stub.missing_pthread_data = 2U;
+    pte_os_thread_cache_set(NULL);
+    PTE_CHECK_TRUE(pte_os_thread_cache_get() == &marker);
     pte_sce_stub.provide_pthread_slot = 0;
     pte_os_thread_cache_set(NULL);
     PTE_CHECK_TRUE(pte_os_thread_cache_get() == NULL);

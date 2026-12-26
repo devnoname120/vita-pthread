@@ -20,22 +20,38 @@ include(VitaPthreadWarnings)
 
 set(PTE_CORE_SOURCES
     src/pte_attr.c
+    src/pte_attr_affinity.c
     src/pte_barrier.c
     src/pte_cancel.c
+    src/pte_compat.c
     src/pte_cond.c
+    src/pte_cond_clockwait.c
+    src/pte_emutls.c
     src/pte_error.c
+    src/pte_ftime.c
+    src/pte_getattr.c
+    src/pte_lot.c
     src/pte_mutex.c
+    src/pte_name.c
     src/pte_once.c
     src/pte_park.c
     src/pte_registry.c
     src/pte_runtime.c
     src/pte_rwlock.c
     src/pte_sched.c
+    src/pte_sched_affinity.c
     src/pte_sem.c
+    src/pte_sem_named.c
+    src/pte_signal.c
     src/pte_spin.c
     src/pte_thread.c
     src/pte_time.c
     src/pte_tsd.c
+)
+
+# C++ exceptions thrown by a std::call_once callable unwind through this file.
+set_source_files_properties(src/pte_once.c PROPERTIES
+    COMPILE_OPTIONS -fexceptions
 )
 
 add_library(vita-pthread-abi-c OBJECT tests/abi/header_c.c)
@@ -99,6 +115,7 @@ if(NOT PTE_IS_VITA)
     add_library(vita-pthread-target-stub-objects OBJECT
         ${PTE_CORE_SOURCES}
         src/backend/pte_backend_vita.c
+        src/backend/pte_sleep_vita.c
     )
     pte_configure_vita_stub(vita-pthread-target-stub-objects)
 
@@ -130,9 +147,10 @@ else()
     add_library(pthread STATIC
         ${PTE_CORE_SOURCES}
         src/backend/pte_backend_vita.c
+        src/backend/pte_sleep_vita.c
     )
     target_include_directories(pthread
-        PUBLIC include
+        PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
         PRIVATE src
     )
     target_compile_features(pthread PRIVATE c_std_11)
@@ -141,8 +159,46 @@ else()
         SceKernelThreadMgr_stub
         SceProcessmgr_stub
     )
-    install(TARGETS pthread ARCHIVE DESTINATION lib)
-    install(DIRECTORY include/ DESTINATION include)
+    # libstdc++ refers to pthread functions weakly, which does not make the
+    # linker look into a library.  This does.
+    target_link_options(pthread INTERFACE "LINKER:-u,pthread_cancel")
+    # A -lpthread or -pthread from elsewhere has to find this library as well.
+    # VitaSDK's would be mixed with it.
+    target_link_directories(pthread INTERFACE "$<TARGET_FILE_DIR:pthread>")
+    add_custom_command(TARGET pthread POST_BUILD
+        COMMAND "${CMAKE_COMMAND}"
+            "-DARCHIVE=$<TARGET_FILE:pthread>"
+            "-DAR=${CMAKE_AR}"
+            "-DNM=${CMAKE_NM}"
+            "-DOBJCOPY=${CMAKE_OBJCOPY}"
+            "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/pthread-weaken"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/WeakenArchive.cmake"
+        VERBATIM
+    )
+
+    # Nothing here has the name of a file of VitaSDK, so that both can be
+    # installed and each project chooses.
+    include(CMakePackageConfigHelpers)
+    set(PTE_CMAKE_DIR lib/cmake/vita-pthread)
+    write_basic_package_version_file(
+        "${CMAKE_CURRENT_BINARY_DIR}/vita-pthread-config-version.cmake"
+        COMPATIBILITY SameMinorVersion
+    )
+    configure_file(cmake/vita-pthread.pc.in vita-pthread.pc @ONLY)
+    install(TARGETS pthread EXPORT vita-pthread-targets
+        ARCHIVE DESTINATION lib/vita-pthread
+        INCLUDES DESTINATION include/vita-pthread
+    )
+    install(DIRECTORY include/ DESTINATION include/vita-pthread)
+    install(EXPORT vita-pthread-targets DESTINATION ${PTE_CMAKE_DIR})
+    install(FILES
+        cmake/vita-pthread-config.cmake
+        "${CMAKE_CURRENT_BINARY_DIR}/vita-pthread-config-version.cmake"
+        DESTINATION ${PTE_CMAKE_DIR}
+    )
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/vita-pthread.pc"
+        DESTINATION lib/pkgconfig
+    )
 endif()
 
 if(PTE_BUILD_VITA_TESTS)
@@ -172,6 +228,51 @@ if(PTE_BUILD_VITA_TESTS)
         vita-pthread-tests.self
         VERSION 01.00
         NAME "Vita pthread stress"
+    )
+
+    add_executable(vita-pthread-hardening
+        tests/vita/hardening/bench.c
+        tests/vita/hardening/runner.c
+        tests/vita/hardening/test_cxx.cpp
+        tests/vita/hardening/test_extensions.c
+        tests/vita/hardening/test_foreign.c
+        tests/vita/hardening/test_reent.c
+        tests/vita/hardening/test_sched.c
+        tests/vita/hardening/test_static.c
+        tests/vita/hardening/test_time.c
+        tests/vita/hardening/test_tsd.c
+        tests/vita/hardening/test_uid.c
+    )
+    set_target_properties(vita-pthread-hardening PROPERTIES
+        C_STANDARD 11
+        C_EXTENSIONS YES
+        CXX_STANDARD 17
+        CXX_EXTENSIONS YES
+    )
+    target_compile_options(vita-pthread-hardening PRIVATE -Wall -Wextra)
+    target_link_libraries(vita-pthread-hardening PRIVATE
+        pthread SceDisplay_stub)
+    # vita-elf-create appends its tables to the text segment and fails when the
+    # data segment happens to start too close behind it, so start that segment
+    # (its first section is .init_array) at a fixed, distant address.
+    target_link_options(vita-pthread-hardening PRIVATE
+        "-Wl,--section-start=.init_array=0x81200000")
+    # Count every kernel object the library creates and deletes.
+    foreach(symbol
+            sceKernelCreateMutex sceKernelDeleteMutex
+            sceKernelCreateEventFlag sceKernelDeleteEventFlag
+            sceKernelCreateRWLock sceKernelDeleteRWLock
+            sceKernelCreateSema sceKernelDeleteSema
+            sceKernelCreateThread sceKernelDeleteThread
+            sceKernelExitDeleteThread sceKernelExitProcess)
+        target_link_options(vita-pthread-hardening PRIVATE
+            "-Wl,--wrap=${symbol}")
+    endforeach()
+    vita_create_self(vita-pthread-hardening.self vita-pthread-hardening)
+    vita_create_vpk(vita-pthread-hardening.vpk VPTST0002
+        vita-pthread-hardening.self
+        VERSION 01.00
+        NAME "Vita pthread hardening"
     )
 endif()
 
@@ -210,9 +311,12 @@ if(PTE_BUILD_TESTS)
         tests/host/test_cancel.c
         tests/host/test_cond.c
         tests/host/test_foundation.c
+        tests/host/test_extensions.c
+        tests/host/test_hardening.c
         tests/host/test_main.c
         tests/host/test_mutex.c
         tests/host/test_once.c
+        tests/host/test_once_exceptions.cpp
         tests/host/test_registry.c
         tests/host/test_rwlock.c
         tests/host/test_sched.c
@@ -226,6 +330,7 @@ if(PTE_BUILD_TESTS)
     target_compile_features(vita-pthread-tests PRIVATE c_std_11)
     target_compile_definitions(vita-pthread-tests PRIVATE PTE_HOST_TEST=1)
     pte_enable_warnings(vita-pthread-tests)
+    target_link_libraries(vita-pthread-tests PRIVATE m)
     if(PTE_SANITIZE)
         target_compile_options(vita-pthread-tests PRIVATE
             "-fsanitize=${PTE_SANITIZE}"

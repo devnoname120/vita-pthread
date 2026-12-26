@@ -56,10 +56,3 @@ int pte_map_wait_error(int os_error)
 {
     return pte_map_common_error(os_error);
 }
-
-int pte_map_rwlock_error(int os_error, int try_only)
-{
-    if (try_only != 0 && os_error == PTE_OS_ERROR_TIMEOUT)
-        return EBUSY;
-    return pte_map_common_error(os_error);
-}

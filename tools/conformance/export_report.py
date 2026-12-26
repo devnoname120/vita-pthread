@@ -50,15 +50,30 @@ def main() -> int:
         "--output", type=Path,
         default=ROOT / "docs/conformance-results.json",
     )
+    parser.add_argument(
+        "--host-only", action="store_true",
+        help="replace the host records only, without a new console run")
     args = parser.parse_args()
 
     sources = json.loads(
         (ROOT / "tools/conformance/sources.json").read_text()
     )
-    ltp = compact_host(ROOT / "build/conformance/ltp-classified")
-    bytecode = compact_host(
-        ROOT / "build/conformance/bytecode-classified"
-    )
+    host = {
+        "ltp-open-posix": compact_host(
+            ROOT / "build/conformance/ltp-classified"),
+        "bytecode-open-posix": compact_host(
+            ROOT / "build/conformance/bytecode-classified"),
+    }
+    executions = sum(suite["summary"]["tests"] for suite in host.values())
+    if args.host_only:
+        # The other records stay as they were made.
+        report = json.loads(args.output.read_text())
+        report["host"] = host
+        report["interpretation"]["raw_host_test_executions"] = executions
+        args.output.write_text(
+            json.dumps(report, indent=2, sort_keys=True) + "\n")
+        print(f"{executions} host tests written to {args.output}")
+        return 0
     manifest_path = ROOT / "build/conformance/vita-subset/manifest.json"
     manifest = json.loads(manifest_path.read_text())
     vita3k_summary, vita3k = compact_runtime(
@@ -92,10 +107,7 @@ def main() -> int:
     report = {
         "schema_version": 1,
         "sources": sources,
-        "host": {
-            "ltp-open-posix": ltp,
-            "bytecode-open-posix": bytecode,
-        },
+        "host": host,
         "vita_subset": {
             "title_id": manifest["title_id"],
             "title": manifest["title"],
@@ -109,7 +121,7 @@ def main() -> int:
         "interpretation": {
             "full_posix_conformance_claimed": False,
             "inventories_overlap": True,
-            "raw_host_test_executions": 782,
+            "raw_host_test_executions": executions,
             "runtime_subset_tests": 34,
         },
     }
@@ -120,7 +132,7 @@ def main() -> int:
     print(json.dumps({
         "output": args.output.relative_to(ROOT).as_posix(),
         "sha256": sha256(args.output),
-        "host_tests": 782,
+        "host_tests": executions,
         "runtime_tests": 34,
     }, indent=2))
     return 0

@@ -1,0 +1,18 @@
+pkgname=vita-pthread
+pkgver=0.1.0
+pkgrel=1
+url="https://github.com/devnoname120/vita-pthread"
+source=("https://github.com/devnoname120/vita-pthread/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "${pkgname}-${pkgver}"
+  cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=$VITASDK/share/vita.toolchain.cmake \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$prefix
+  cmake --build build -j$(nproc)
+}
+
+package () {
+  cd "${pkgname}-${pkgver}"
+  DESTDIR=$pkgdir cmake --install build
+}

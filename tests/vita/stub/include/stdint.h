@@ -16,6 +16,7 @@ typedef __UINTMAX_TYPE__ uintmax_t;
 
 #define INT32_MAX __INT32_MAX__
 #define INT32_MIN (-INT32_MAX - 1)
+#define SIZE_MAX __SIZE_MAX__
 #define UINT32_MAX (__UINT32_MAX__)
 #define UINT32_C(value) value##U
 #define INT64_MAX __INT64_MAX__

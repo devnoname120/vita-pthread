@@ -61,25 +61,10 @@ typedef struct SceKernelEventFlagOptParam {
     SceSize size;
 } SceKernelEventFlagOptParam;
 
-typedef struct SceKernelRWLockOptParam {
-    SceSize size;
-} SceKernelRWLockOptParam;
-
-typedef struct SceKernelRWLockInfo {
-    SceSize size;
-    SceUID rwLockId;
-    char name[32];
-    SceUInt32 attr;
-    SceInt32 lockCount;
-    SceUID writeOwnerId;
-    SceUInt32 numReadWaitThreads;
-    SceUInt32 numWriteWaitThreads;
-} SceKernelRWLockInfo;
-
 #define SCE_THREAD_DORMANT 16U
 #define SCE_KERNEL_THREAD_CPU_AFFINITY_MASK_DEFAULT 0
 #define SCE_KERNEL_MUTEX_ATTR_RECURSIVE 0x00000002U
-#define SCE_KERNEL_RW_LOCK_ATTR_RECURSIVE 0x00000002U
+#define SCE_KERNEL_MUTEX_ATTR_CEILING 0x00000004U
 #define SCE_EVENT_WAITMULTIPLE 0x00001000U
 #define SCE_EVENT_WAITAND 0U
 #define SCE_EVENT_WAITOR 1U
@@ -124,15 +109,5 @@ int sceKernelPollEventFlag(SceUID event, SceUInt bits, SceUInt mode,
 int sceKernelWaitEventFlag(SceUID event, SceUInt bits, SceUInt mode,
                            SceUInt *result_bits, SceUInt *timeout);
 
-SceUID sceKernelCreateRWLock(const char *name, SceUInt32 attr,
-                             const SceKernelRWLockOptParam *options);
-int sceKernelDeleteRWLock(SceUID rwlock);
-int sceKernelLockReadRWLock(SceUID rwlock, SceUInt *timeout);
-int sceKernelLockWriteRWLock(SceUID rwlock, SceUInt *timeout);
-int sceKernelTryLockReadRWLock(SceUID rwlock);
-int sceKernelTryLockWriteRWLock(SceUID rwlock);
-int sceKernelUnlockReadRWLock(SceUID rwlock);
-int sceKernelUnlockWriteRWLock(SceUID rwlock);
-int sceKernelGetRWLockInfo(SceUID rwlock, SceKernelRWLockInfo *info);
 
 #endif

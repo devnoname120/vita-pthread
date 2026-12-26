@@ -20,6 +20,34 @@ REDIRECT = ROOT / "tools/conformance/redirect.h"
 TEST_NAME = re.compile(r"^[0-9]+(?:-[0-9]+)*(?:-buildonly)?\.c$")
 
 
+# Ways to run a test whose first step the library refuses, so that the rest of
+# it still gets tested.  They change that step, never an assertion.
+ADAPTATIONS = {
+    "": [],
+    # SCHED_OTHER stands in for SCHED_FIFO and SCHED_RR.
+    "policy": ["-DPTE_CONFORMANCE_ANY_POLICY=1"],
+    # Threads that ask for asynchronous cancellation are canceled at the next
+    # cancellation point.
+    "deferred": ["-DPTE_CONFORMANCE_DEFERRED=1"],
+}
+
+
+CONCERNS = {
+    "policy": re.compile("SCHED_(FIFO|RR)"),
+    "deferred": re.compile("PTHREAD_CANCEL_ASYNCHRONOUS"),
+}
+
+
+def concerned(suite: dict, row: dict, adaptation: str) -> bool:
+    """Whether a test uses what an adaptation replaces."""
+    source = suite["root"] / row["source"]
+    text = source.read_text(errors="replace")
+    for name in re.findall(r'#\s*include\s+"([^"]+\.c)"', text):
+        if (source.parent / name).is_file():
+            text += (source.parent / name).read_text(errors="replace")
+    return CONCERNS[adaptation].search(text) is not None
+
+
 def run_checked(command: list[str]) -> None:
     subprocess.run(command, cwd=ROOT, check=True)
 
@@ -86,7 +114,7 @@ def inventory(suite: dict, families: set[str]) -> list[dict]:
 
 
 def compile_test(
-    row: dict, suite: dict, archive: Path, output: Path
+    row: dict, suite: dict, archive: Path, output: Path, adapt: str = ""
 ) -> dict:
     source = suite["root"] / row["source"]
     safe = row["id"].replace("/", "__")
@@ -111,13 +139,15 @@ def compile_test(
         "-I", str(suite["root"] / "include"),
         "-I", str(source.parent),
         "-include", str(REDIRECT),
+        *ADAPTATIONS[adapt],
         str(source),
     ]
     if row["runnable"]:
         command.append(str(ROOT / "tools/conformance/compat.c"))
         if suite["runner"] == "ltp":
             command.append(str(suite["root"] / "lib/common.c"))
-        command.extend([str(archive), "-pthread", "-lrt", "-o", str(binary)])
+        command.extend([str(archive), "-pthread", "-lrt", "-lm",
+                        "-o", str(binary)])
     else:
         command.extend(["-c", "-o", f"{binary}.o"])
     started = time.monotonic()
@@ -178,12 +208,13 @@ def main() -> int:
         default="ltp-open-posix",
     )
     parser.add_argument(
-        "--families", default="pthread",
+        "--families", default="pthread,sem_,sched_",
         help="comma-separated interface prefixes",
     )
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--timeout", type=int, default=20)
     parser.add_argument("--only", default="")
+    parser.add_argument("--adapt", choices=tuple(ADAPTATIONS), default="")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
 
@@ -196,13 +227,16 @@ def main() -> int:
     (output / "logs").mkdir(parents=True, exist_ok=True)
     archive = build_library(output)
     rows = inventory(suite, set(args.families.split(",")))
+    if args.adapt:
+        rows = [row for row in rows if concerned(suite, row, args.adapt)]
     if args.only:
         matcher = re.compile(args.only)
         rows = [row for row in rows if matcher.search(row["id"])]
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
         compiled = list(pool.map(
-            lambda row: compile_test(row, suite, archive, output), rows
+            lambda row: compile_test(row, suite, archive, output,
+                                     args.adapt), rows
         ))
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
         results = list(pool.map(

@@ -12,7 +12,8 @@
 #include <vitasdk/utils.h>
 
 enum {
-    PTE_VITA_AFFINITY_MASK = 0x07
+    /* The most urgent priority a user thread can have. */
+    PTE_VITA_CEILING_PRIORITY = 64
 };
 
 static int pte_vita_result(int result)
@@ -28,19 +29,13 @@ static int pte_vita_result(int result)
     case SCE_KERNEL_ERROR_EVF_COND:
     case SCE_KERNEL_ERROR_EVF_MULTI:
     case SCE_KERNEL_ERROR_MUTEX_FAILED_TO_OWN:
-    case SCE_KERNEL_ERROR_RW_LOCK_FAILED_TO_LOCK:
         return PTE_OS_ERROR_BUSY;
     case SCE_KERNEL_ERROR_MUTEX_NOT_OWNED:
     case SCE_KERNEL_ERROR_MUTEX_UNLOCK_UDF:
-    case SCE_KERNEL_ERROR_RW_LOCK_NOT_OWNED:
-    case SCE_KERNEL_ERROR_RW_LOCK_UNLOCK_UDF:
-    case SCE_KERNEL_ERROR_RW_LOCK_FAILED_TO_UNLOCK:
         return PTE_OS_ERROR_NOT_OWNER;
     case SCE_KERNEL_ERROR_MUTEX_RECURSIVE:
-    case SCE_KERNEL_ERROR_RW_LOCK_RECURSIVE:
         return PTE_OS_ERROR_RECURSIVE;
     case SCE_KERNEL_ERROR_MUTEX_LOCK_OVF:
-    case SCE_KERNEL_ERROR_RW_LOCK_LOCK_OVF:
         return PTE_OS_ERROR_OVERFLOW;
     case SCE_KERNEL_ERROR_CAN_NOT_WAIT:
         return PTE_OS_ERROR_CANNOT_WAIT;
@@ -48,7 +43,6 @@ static int pte_vita_result(int result)
     case SCE_KERNEL_ERROR_UNKNOWN_THREAD_ID:
     case SCE_KERNEL_ERROR_UNKNOWN_MUTEX_ID:
     case SCE_KERNEL_ERROR_UNKNOWN_EVF_ID:
-    case SCE_KERNEL_ERROR_UNKNOWN_RW_LOCK_ID:
         return PTE_OS_ERROR_NOT_FOUND;
     case SCE_KERNEL_ERROR_WAIT_DELETE:
     case SCE_KERNEL_ERROR_WAIT_CANCEL:
@@ -99,7 +93,7 @@ static int pte_vita_affinity_to_sce(int affinity, int *result)
     int native = SCE_KERNEL_THREAD_CPU_AFFINITY_MASK_DEFAULT;
 
     if (result == NULL || affinity < 0 ||
-        (affinity & ~PTE_VITA_AFFINITY_MASK) != 0)
+        (affinity & ~PTE_OS_AFFINITY_ALL) != 0)
         return PTE_OS_ERROR_INVALID_AFFINITY;
     if ((affinity & 0x01) != 0)
         native |= SCE_KERNEL_CPU_MASK_USER_0;
@@ -107,6 +101,8 @@ static int pte_vita_affinity_to_sce(int affinity, int *result)
         native |= SCE_KERNEL_CPU_MASK_USER_1;
     if ((affinity & 0x04) != 0)
         native |= SCE_KERNEL_CPU_MASK_USER_2;
+    if ((affinity & 0x08) != 0)
+        native |= SCE_KERNEL_CPU_MASK_SYSTEM;
     *result = native;
     return PTE_OS_OK;
 }
@@ -114,7 +110,7 @@ static int pte_vita_affinity_to_sce(int affinity, int *result)
 static int pte_vita_affinity_from_sce(int affinity, int *result)
 {
     int logical = 0;
-    int known = SCE_KERNEL_CPU_MASK_USER_ALL;
+    int known = SCE_KERNEL_CPU_MASK_USER_ALL | SCE_KERNEL_CPU_MASK_SYSTEM;
 
     if (result == NULL || affinity < 0 || (affinity & ~known) != 0)
         return PTE_OS_ERROR_INVALID_AFFINITY;
@@ -124,6 +120,8 @@ static int pte_vita_affinity_from_sce(int affinity, int *result)
         logical |= 0x02;
     if ((affinity & SCE_KERNEL_CPU_MASK_USER_2) != 0)
         logical |= 0x04;
+    if ((affinity & SCE_KERNEL_CPU_MASK_SYSTEM) != 0)
+        logical |= 0x08;
     *result = logical;
     return PTE_OS_OK;
 }
@@ -179,6 +177,76 @@ int pte_os_thread_start(pte_os_uid_t thread, size_t args,
         (SceUID)thread, native_args, (void *)argp));
 }
 
+int pte_os_thread_provide_stack(pte_os_uid_t thread, void *address,
+                                size_t size)
+{
+    (void)thread;
+    (void)address;
+    (void)size;
+    return PTE_OS_OK;
+}
+
+#if defined(__vita__)
+__attribute__((naked, noinline)) static void *pte_vita_switch_stack(
+    __attribute__((unused)) void *(*function)(void *),
+    __attribute__((unused)) void *argument, __attribute__((unused)) void *top)
+{
+    __asm__("push {r4, lr}\n"
+            "mov r4, sp\n"
+            "mov sp, r2\n"
+            "mov r3, r0\n"
+            "mov r0, r1\n"
+            "blx r3\n"
+            "mov sp, r4\n"
+            "pop {r4, pc}\n");
+}
+
+enum {
+    /* The highest and lowest address of the current stack; SceFiber keeps them
+     * up to date in the same way.  When a thread makes some of the system
+     * calls from outside of them, the kernel ends the process, with stop reason
+     * 0x10006 in the crash dump. */
+    PTE_VITA_STACK_LIMIT_TLS_INDEX = 2
+};
+
+void *pte_os_call_on_stack(void *(*function)(void *), void *argument,
+                           void *address, size_t size,
+                           struct pte_os_stack_limits *previous)
+{
+    uintptr_t *limit = sceKernelGetTLSAddr(PTE_VITA_STACK_LIMIT_TLS_INDEX);
+    uintptr_t top = ((uintptr_t)address + size) & ~(uintptr_t)7U;
+
+    previous->words = limit;
+    previous->top = limit[0];
+    previous->bottom = limit[1];
+    limit[0] = top;
+    limit[1] = (uintptr_t)address;
+    return pte_vita_switch_stack(function, argument, (void *)top);
+}
+
+void pte_os_stack_returned(const struct pte_os_stack_limits *previous)
+{
+    /* Nothing may be called before the limits are right again. */
+    previous->words[0] = previous->top;
+    previous->words[1] = previous->bottom;
+}
+#else
+void *pte_os_call_on_stack(void *(*function)(void *), void *argument,
+                           void *address, size_t size,
+                           struct pte_os_stack_limits *previous)
+{
+    (void)address;
+    (void)size;
+    (void)previous;
+    return function(argument);
+}
+
+void pte_os_stack_returned(const struct pte_os_stack_limits *previous)
+{
+    (void)previous;
+}
+#endif
+
 int pte_os_thread_wait(pte_os_uid_t thread, int *status,
                        uint32_t *timeout_us)
 {
@@ -204,6 +272,9 @@ int pte_os_thread_delete(pte_os_uid_t thread)
 
 _Noreturn void pte_os_thread_exit(int status, int delete_self)
 {
+    /* newlib never learns that a thread ended.  Give its entry back, as the
+     * last use of newlib by this thread: any later one would take a new one. */
+    (void)vitasdk_delete_thread_reent(0);
     if (delete_self != 0)
         (void)sceKernelExitDeleteThread(status);
     else
@@ -292,25 +363,83 @@ int pte_os_thread_get_affinity(pte_os_uid_t thread)
     return affinity;
 }
 
+/*
+ * newlib keeps per-thread state in a table of 256 entries.  When raw SCE
+ * threads have used it up, the call that finds it full reclaims dead entries
+ * but still fails, and the failure looks like an offset from NULL rather than
+ * NULL.  The entry is available on the next call.
+ */
+static void **pte_vita_cache_slot(void)
+{
+    int attempt;
+
+    for (attempt = 0; attempt < 2; ++attempt) {
+        uintptr_t slot = (uintptr_t)vitasdk_get_pthread_data(0);
+
+        if (slot != 0U && slot < (uintptr_t)-0x1000)
+            return (void **)slot;
+    }
+    return NULL;
+}
+
+#if defined(__vita__)
+int pte_vita_tls_offset;
+
+enum {
+    /* Where newlib keeps its per-thread pointer; see its threading.c. */
+    PTE_VITA_NEWLIB_TLS_INDEX = 0x89
+};
+
+static void pte_vita_check_layout(void *const *slot)
+{
+    const uintptr_t *data = sceKernelGetTLSAddr(PTE_VITA_NEWLIB_TLS_INDEX);
+    uintptr_t thread_register;
+    int offset;
+
+    __asm__("mrc p15, 0, %0, c13, c0, 3" : "=r"(thread_register));
+    offset = (int)((uintptr_t)data - thread_register);
+    if (data == NULL || *data != (uintptr_t)slot + sizeof(void *))
+        offset = 0;
+    pte_vita_tls_offset = offset;
+}
+#else
+static void pte_vita_check_layout(void *const *slot)
+{
+    (void)slot;
+}
+#endif
+
+/* Only reached until the thread has a cached value. */
 void *pte_os_thread_cache_get(void)
 {
-    void **slot = (void **)vitasdk_get_pthread_data(0);
+    void **slot = pte_vita_cache_slot();
 
-    return slot == NULL ? NULL : *slot;
+    if (slot == NULL)
+        return NULL;
+    pte_vita_check_layout(slot);
+    return *slot;
 }
 
 void pte_os_thread_cache_set(void *value)
 {
-    void **slot = (void **)vitasdk_get_pthread_data(0);
+    void **slot = pte_vita_cache_slot();
 
     if (slot != NULL)
         *slot = value;
 }
 
+/*
+ * Every kernel mutex here guards the library's own bookkeeping, never user
+ * code.  A holder runs at the ceiling priority, because SCE schedules by
+ * strict priority: otherwise a low-priority thread preempted inside a pthread
+ * call would block unrelated threads on other cores for as long as the
+ * preempting thread keeps running.
+ */
 pte_os_uid_t pte_os_mutex_create(const char *name, unsigned attr,
                                  int initial_count)
 {
-    SceUInt native_attr = 0U;
+    SceUInt native_attr = SCE_KERNEL_MUTEX_ATTR_CEILING;
+    SceKernelMutexOptParam option;
     SceUID result;
 
     if (name == NULL ||
@@ -318,8 +447,16 @@ pte_os_uid_t pte_os_mutex_create(const char *name, unsigned attr,
         return PTE_OS_ERROR_INVALID;
     if ((attr & (unsigned)PTE_OS_MUTEX_RECURSIVE) != 0U)
         native_attr |= SCE_KERNEL_MUTEX_ATTR_RECURSIVE;
+    memset(&option, 0, sizeof(option));
+    option.size = sizeof(option);
+    option.ceilingPriority = PTE_VITA_CEILING_PRIORITY;
     result = sceKernelCreateMutex(name, native_attr,
-                                  initial_count, NULL);
+                                  initial_count, &option);
+    if (result < 0 && result != (SceUID)SCE_KERNEL_ERROR_NO_MEMORY) {
+        /* The ceiling only bounds latency; without it the lock still works. */
+        native_attr &= ~(SceUInt)SCE_KERNEL_MUTEX_ATTR_CEILING;
+        result = sceKernelCreateMutex(name, native_attr, initial_count, NULL);
+    }
     return pte_vita_uid_result(result);
 }
 
@@ -346,35 +483,9 @@ int pte_os_mutex_lock(pte_os_uid_t mutex, int count,
     return pte_vita_result(result);
 }
 
-int pte_os_mutex_try_lock(pte_os_uid_t mutex, int count)
-{
-    return pte_vita_result(sceKernelTryLockMutex((SceUID)mutex, count));
-}
-
 int pte_os_mutex_unlock(pte_os_uid_t mutex, int count)
 {
     return pte_vita_result(sceKernelUnlockMutex((SceUID)mutex, count));
-}
-
-int pte_os_mutex_get_info(pte_os_uid_t mutex,
-                          struct pte_os_mutex_info *info)
-{
-    SceKernelMutexInfo native;
-    int result;
-
-    if (info == NULL)
-        return PTE_OS_ERROR_INVALID;
-    memset(&native, 0, sizeof(native));
-    native.size = sizeof(native);
-    result = sceKernelGetMutexInfo((SceUID)mutex, &native);
-    if (result < 0)
-        return pte_vita_result(result);
-    if (native.numWaitThreads < 0)
-        return PTE_OS_ERROR_GENERIC;
-    info->lock_count = native.currentCount;
-    info->owner = (pte_os_uid_t)native.currentOwnerId;
-    info->waiters = (unsigned)native.numWaitThreads;
-    return PTE_OS_OK;
 }
 
 pte_os_uid_t pte_os_event_create(const char *name,
@@ -452,99 +563,30 @@ int pte_os_event_wait(pte_os_uid_t event, uint32_t bits,
     return pte_vita_result(result);
 }
 
-pte_os_uid_t pte_os_rwlock_create(const char *name, unsigned attr)
+#if defined(__vita__)
+uint32_t pte_os_fpu_get(void)
 {
-    SceUID result;
+    uint32_t state;
 
-    if (name == NULL || attr != 0U)
-        return PTE_OS_ERROR_INVALID;
-    result = sceKernelCreateRWLock(name, 0U, NULL);
-    return pte_vita_uid_result(result);
+    __asm__ volatile("vmrs %0, fpscr" : "=r"(state));
+    return state;
 }
 
-int pte_os_rwlock_delete(pte_os_uid_t rwlock)
+void pte_os_fpu_set(uint32_t state)
 {
-    return pte_vita_result(sceKernelDeleteRWLock((SceUID)rwlock));
+    __asm__ volatile("vmsr fpscr, %0" : : "r"(state) : "vfpcc");
+}
+#else
+uint32_t pte_os_fpu_get(void)
+{
+    return 0U;
 }
 
-int pte_os_rwlock_read_lock(pte_os_uid_t rwlock,
-                            uint32_t *timeout_us)
+void pte_os_fpu_set(uint32_t state)
 {
-    SceUInt native_timeout;
-    SceUInt *native_timeout_ptr = NULL;
-    int result;
-
-    if (timeout_us != NULL) {
-        native_timeout = (SceUInt)*timeout_us;
-        native_timeout_ptr = &native_timeout;
-    }
-    result = sceKernelLockReadRWLock((SceUID)rwlock,
-                                     native_timeout_ptr);
-    if (timeout_us != NULL)
-        *timeout_us = (uint32_t)native_timeout;
-    return pte_vita_result(result);
+    (void)state;
 }
-
-int pte_os_rwlock_write_lock(pte_os_uid_t rwlock,
-                             uint32_t *timeout_us)
-{
-    SceUInt native_timeout;
-    SceUInt *native_timeout_ptr = NULL;
-    int result;
-
-    if (timeout_us != NULL) {
-        native_timeout = (SceUInt)*timeout_us;
-        native_timeout_ptr = &native_timeout;
-    }
-    result = sceKernelLockWriteRWLock((SceUID)rwlock,
-                                      native_timeout_ptr);
-    if (timeout_us != NULL)
-        *timeout_us = (uint32_t)native_timeout;
-    return pte_vita_result(result);
-}
-
-int pte_os_rwlock_try_read_lock(pte_os_uid_t rwlock)
-{
-    return pte_vita_result(sceKernelTryLockReadRWLock((SceUID)rwlock));
-}
-
-int pte_os_rwlock_try_write_lock(pte_os_uid_t rwlock)
-{
-    return pte_vita_result(sceKernelTryLockWriteRWLock((SceUID)rwlock));
-}
-
-int pte_os_rwlock_read_unlock(pte_os_uid_t rwlock)
-{
-    return pte_vita_result(sceKernelUnlockReadRWLock((SceUID)rwlock));
-}
-
-int pte_os_rwlock_write_unlock(pte_os_uid_t rwlock)
-{
-    return pte_vita_result(sceKernelUnlockWriteRWLock((SceUID)rwlock));
-}
-
-int pte_os_rwlock_get_info(pte_os_uid_t rwlock,
-                           struct pte_os_rwlock_info *info)
-{
-    SceKernelRWLockInfo native;
-    int result;
-
-    if (info == NULL)
-        return PTE_OS_ERROR_INVALID;
-    memset(&native, 0, sizeof(native));
-    native.size = sizeof(native);
-    result = sceKernelGetRWLockInfo((SceUID)rwlock, &native);
-    if (result < 0)
-        return pte_vita_result(result);
-    if (native.numReadWaitThreads > UINT_MAX ||
-        native.numWriteWaitThreads > UINT_MAX)
-        return PTE_OS_ERROR_OVERFLOW;
-    info->lock_count = native.lockCount;
-    info->write_owner = (pte_os_uid_t)native.writeOwnerId;
-    info->read_waiters = (unsigned)native.numReadWaitThreads;
-    info->write_waiters = (unsigned)native.numWriteWaitThreads;
-    return PTE_OS_OK;
-}
+#endif
 
 int pte_os_clock_get(enum pte_os_clock clock_id,
                      pte_os_time_us_t *time_us)

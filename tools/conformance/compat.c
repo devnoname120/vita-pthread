@@ -1,5 +1,7 @@
 #include <unistd.h>
 
+#include <time.h>
+
 #undef sysconf
 
 long pte_conformance_sysconf(int name)
@@ -41,3 +43,27 @@ long pte_conformance_sysconf(int name)
         return sysconf(name);
     }
 }
+
+#ifdef PTE_CONFORMANCE_DEFERRED
+#undef pthread_setcanceltype
+
+int vpthread_setcanceltype(int type, int *old_type);
+
+static _Thread_local int requested_type = PTE_PTHREAD_CANCEL_DEFERRED;
+
+int pte_conformance_setcanceltype(int type, int *old_type)
+{
+    int previous = requested_type;
+    int result = type == PTE_PTHREAD_CANCEL_ASYNCHRONOUS
+                     ? 0
+                     : vpthread_setcanceltype(type, NULL);
+
+    if (result != 0)
+        return result;
+    requested_type = type;
+    if (old_type != NULL)
+        *old_type = previous;
+    vpthread_testcancel();
+    return 0;
+}
+#endif

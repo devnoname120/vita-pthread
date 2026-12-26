@@ -3,11 +3,17 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/timeb.h>
 #include <sys/types.h>
 
 typedef int cpu_set_t;
 
-#define CPU_SETSIZE 3
+/*
+ * How many cores a set can name, which is more than there are.  Core 3 belongs
+ * to the system: a game may only use it when a plugin such as CapUnlocker
+ * allows that, and pthread_setaffinity_np reports an error if not.
+ */
+#define CPU_SETSIZE 32
 
 static inline void pte_cpu_zero(cpu_set_t *set)
 {
@@ -35,7 +41,7 @@ static inline int pte_cpu_isset(unsigned int cpu, const cpu_set_t *set)
 
 static inline int pte_cpu_count(const cpu_set_t *set)
 {
-    unsigned int mask = (unsigned int)*set & 0x07U;
+    unsigned int mask = (unsigned int)*set;
     int count = 0;
 
     while (mask != 0U) {
@@ -51,5 +57,11 @@ static inline int pte_cpu_count(const cpu_set_t *set)
 #define CPU_ISSET(cpu, set) pte_cpu_isset((unsigned int)(cpu), (set))
 #define CPU_COUNT(set) pte_cpu_count((set))
 #define CPU_EQUAL(first, second) (*(first) == *(second))
+#define CPU_AND(result, first, second) \
+    ((void)(*(result) = *(first) & *(second)))
+#define CPU_OR(result, first, second) \
+    ((void)(*(result) = *(first) | *(second)))
+#define CPU_XOR(result, first, second) \
+    ((void)(*(result) = *(first) ^ *(second)))
 
 #endif

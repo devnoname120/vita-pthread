@@ -158,8 +158,8 @@ static int sem_initial_value_trywait_and_reporting(void)
     errno = 0;
     PTE_EXPECT_EQ(PTE_API(sem_init)(
                       &sem, PTE_PTHREAD_PROCESS_SHARED, 0U),
-                  -1);
-    PTE_EXPECT_EQ(errno, ENOTSUP);
+                  0);
+    PTE_EXPECT_EQ(PTE_API(sem_destroy)(&sem), 0);
     PTE_EXPECT_TRUE(sem == NULL);
     errno = 0;
     PTE_EXPECT_EQ(PTE_API(sem_init)(
@@ -172,7 +172,7 @@ static int sem_initial_value_trywait_and_reporting(void)
     PTE_EXPECT_EQ(PTE_API(sem_init)(
                       &sem, PTE_PTHREAD_PROCESS_PRIVATE, 2U),
                   0);
-    PTE_EXPECT_EQ(pte_host_object_count(), objects_before + 1U);
+    PTE_EXPECT_EQ(pte_host_object_count(), objects_before);
     PTE_EXPECT_EQ(PTE_API(sem_getvalue)(&sem, &value), 0);
     PTE_EXPECT_EQ(value, 2);
     PTE_EXPECT_EQ(PTE_API(sem_trywait)(&sem), 0);
@@ -519,10 +519,12 @@ static int sem_transfer_wake_failure_preserves_cancellation(void)
     PTE_EXPECT_EQ(PTE_API(sem_post)(&sem), 0);
     PTE_EXPECT_EQ(wait_for_sem_resolution_pause(), 0);
     PTE_EXPECT_EQ(PTE_API(pthread_cancel)(first_thread), 0);
+    PTE_EXPECT_EQ(pte_host_wait_for_sleepers(1), 0);
     pte_host_fail_next_event_set(PTE_OS_ERROR_GENERIC);
     pte_host_release_sem_resolution();
     PTE_EXPECT_EQ(PTE_API(pthread_join)(first_thread, &result), 0);
     PTE_EXPECT_EQ(PTE_API(pthread_join)(second_thread, NULL), 0);
+    PTE_EXPECT_EQ(pte_host_event_set_failure_is_armed(), 0);
     PTE_EXPECT_EQ((uintptr_t)result, (uintptr_t)PTE_PTHREAD_CANCELED);
     PTE_EXPECT_EQ(atomic_load_explicit(
                       &first.cleanup_called, memory_order_acquire),
@@ -634,15 +636,6 @@ static int sem_destroy_busy_and_named_stubs(void)
     PTE_EXPECT_EQ(probe.result, 0);
     PTE_EXPECT_EQ(PTE_API(sem_destroy)(&sem), 0);
 
-    errno = 0;
-    PTE_EXPECT_EQ(PTE_API(sem_open)("unsupported", 0, (mode_t)0, 0U), -1);
-    PTE_EXPECT_EQ(errno, ENOSYS);
-    errno = 0;
-    PTE_EXPECT_EQ(PTE_API(sem_close)(NULL), -1);
-    PTE_EXPECT_EQ(errno, ENOSYS);
-    errno = 0;
-    PTE_EXPECT_EQ(PTE_API(sem_unlink)("unsupported"), -1);
-    PTE_EXPECT_EQ(errno, ENOSYS);
     return 0;
 }
 

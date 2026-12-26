@@ -17,4 +17,8 @@ docker run --rm \
             -DPTE_BUILD_TESTS=OFF \
             -DPTE_BUILD_VITA_TESTS=ON
         cmake --build build/official-vitasdk --parallel
+        sh tools/vita/check-links.sh build/official-vitasdk/libpthread.a
+        cmake --install build/official-vitasdk \
+            --prefix build/official-vitasdk/package
+        sh tools/vita/check-package.sh . build/official-vitasdk/package
     '

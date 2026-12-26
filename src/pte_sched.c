@@ -3,24 +3,9 @@
 #include <errno.h>
 #include <stdatomic.h>
 #include <stdint.h>
-
-enum {
-    PTE_USER_CPU_MASK = 0x07
-};
+#include <unistd.h>
 
 static atomic_int pte_concurrency;
-
-static int pte_sched_lock(struct pte_thread *record)
-{
-    int result = pte_os_mutex_lock(record->state_mutex, 1, NULL);
-
-    return result == PTE_OS_OK ? 0 : pte_map_mutex_error(result, 0);
-}
-
-static void pte_sched_unlock(struct pte_thread *record)
-{
-    (void)pte_os_mutex_unlock(record->state_mutex, 1);
-}
 
 static int pte_sched_policy_error(int policy)
 {
@@ -62,22 +47,25 @@ int PTE_API(pthread_setschedparam)(
     result = pte_registry_lookup(thread, &record);
     if (result != 0)
         return result;
-    result = pte_sched_lock(record);
-    if (result == 0) {
-        int os_result = pte_os_thread_change_priority(
-            record->os_thread,
-            pte_sched_priority_to_os(param->sched_priority));
-
-        if (os_result == PTE_OS_OK) {
-            record->sched_policy = policy;
-            record->sched_priority = param->sched_priority;
-        } else {
-            result = pte_map_thread_error(os_result);
-        }
-        pte_sched_unlock(record);
+    result = pte_os_thread_change_priority(
+        record->os_thread, pte_sched_priority_to_os(param->sched_priority));
+    if (result == PTE_OS_OK) {
+        pte_tiny_lock(&record->lock);
+        record->sched_policy = policy;
+        record->sched_priority = param->sched_priority;
+        pte_tiny_unlock(&record->lock);
+    } else {
+        result = pte_map_thread_error(result);
     }
     pte_thread_record_release(record);
     return result;
+}
+
+int PTE_API(pthread_setschedprio)(pte_pthread_t thread, int priority)
+{
+    const struct pte_sched_param param = {priority};
+
+    return PTE_API(pthread_setschedparam)(thread, PTE_SCHED_OTHER, &param);
 }
 
 int PTE_API(pthread_getschedparam)(pte_pthread_t thread, int *policy,
@@ -91,22 +79,19 @@ int PTE_API(pthread_getschedparam)(pte_pthread_t thread, int *policy,
     result = pte_registry_lookup(thread, &record);
     if (result != 0)
         return result;
-    result = pte_sched_lock(record);
-    if (result == 0) {
-        *policy = record->sched_policy;
-        param->sched_priority = record->sched_priority;
-        pte_sched_unlock(record);
-    }
+    pte_tiny_lock(&record->lock);
+    *policy = record->sched_policy;
+    param->sched_priority = record->sched_priority;
+    pte_tiny_unlock(&record->lock);
     pte_thread_record_release(record);
     return result;
 }
 
-static int pte_affinity_validate(size_t cpusetsize,
-                                 const pte_cpu_set_t *cpuset)
+int pte_affinity_validate(size_t cpusetsize, const pte_cpu_set_t *cpuset)
 {
     if (cpuset == NULL || cpusetsize < sizeof(*cpuset))
         return EINVAL;
-    if (*cpuset <= 0 || (*cpuset & ~PTE_USER_CPU_MASK) != 0)
+    if (*cpuset <= 0 || (*cpuset & ~PTE_OS_AFFINITY_ALL) != 0)
         return EINVAL;
     return 0;
 }
@@ -123,17 +108,8 @@ int PTE_API(pthread_setaffinity_np)(pte_pthread_t thread,
     result = pte_registry_lookup(thread, &record);
     if (result != 0)
         return result;
-    result = pte_sched_lock(record);
-    if (result == 0) {
-        int os_result = pte_os_thread_change_affinity(record->os_thread,
-                                                      *cpuset);
-
-        if (os_result == PTE_OS_OK)
-            record->affinity = *cpuset;
-        else
-            result = pte_map_thread_error(os_result);
-        pte_sched_unlock(record);
-    }
+    result = pte_os_thread_change_affinity(record->os_thread, *cpuset);
+    result = result == PTE_OS_OK ? 0 : pte_map_thread_error(result);
     pte_thread_record_release(record);
     return result;
 }
@@ -143,6 +119,7 @@ int PTE_API(pthread_getaffinity_np)(pte_pthread_t thread,
                                     pte_cpu_set_t *cpuset)
 {
     struct pte_thread *record;
+    int affinity;
     int result;
 
     if (cpuset == NULL || cpusetsize < sizeof(*cpuset))
@@ -150,22 +127,11 @@ int PTE_API(pthread_getaffinity_np)(pte_pthread_t thread,
     result = pte_registry_lookup(thread, &record);
     if (result != 0)
         return result;
-    result = pte_sched_lock(record);
-    if (result == 0) {
-        int affinity = pte_os_thread_get_affinity(record->os_thread);
-
-        if (affinity < 0) {
-            result = pte_map_thread_error(affinity);
-        } else if ((affinity & ~PTE_USER_CPU_MASK) != 0) {
-            result = EIO;
-        } else {
-            if (affinity == 0)
-                affinity = PTE_USER_CPU_MASK;
-            record->affinity = affinity;
-            *cpuset = affinity;
-        }
-        pte_sched_unlock(record);
-    }
+    affinity = pte_os_thread_get_affinity(record->os_thread);
+    if (affinity < 0)
+        result = pte_map_thread_error(affinity);
+    else
+        *cpuset = affinity == 0 ? PTE_OS_AFFINITY_USER : affinity;
     pte_thread_record_release(record);
     return result;
 }
@@ -242,26 +208,6 @@ int PTE_API(pthread_num_processors_np)(void)
     return 3;
 }
 
-int PTE_API(pthread_kill)(pte_pthread_t thread, int signal_number)
-{
-    struct pte_thread *record;
-    int result = pte_registry_lookup(thread, &record);
-
-    if (result != 0)
-        return result;
-    pte_thread_record_release(record);
-    return signal_number == 0 ? 0 : ENOTSUP;
-}
-
-int PTE_API(pthread_sigmask)(int how, const sigset_t *set,
-                             sigset_t *old_set)
-{
-    (void)how;
-    (void)set;
-    (void)old_set;
-    return ENOTSUP;
-}
-
 int PTE_API(pthread_atfork)(void (*prepare)(void), void (*parent)(void),
                             void (*child)(void))
 {
@@ -281,9 +227,12 @@ int PTE_API(sched_yield)(void)
     return -1;
 }
 
+/* All policies share one range, also those that no thread can have, because
+ * programs ask for it before they try. */
 static int pte_sched_priority_bound(int policy, int bound)
 {
-    if (policy == PTE_SCHED_OTHER)
+    if (policy == PTE_SCHED_OTHER || policy == PTE_SCHED_FIFO ||
+        policy == PTE_SCHED_RR)
         return bound;
     errno = EINVAL;
     return -1;
@@ -301,7 +250,7 @@ int PTE_API(sched_get_priority_max)(int policy)
 
 int PTE_API(sched_setscheduler)(pid_t pid, int policy)
 {
-    if (pid != 0) {
+    if (pid != 0 && pid != getpid()) {
         errno = ESRCH;
         return -1;
     }
@@ -314,7 +263,7 @@ int PTE_API(sched_setscheduler)(pid_t pid, int policy)
 
 int PTE_API(sched_getscheduler)(pid_t pid)
 {
-    if (pid != 0) {
+    if (pid != 0 && pid != getpid()) {
         errno = ESRCH;
         return -1;
     }

@@ -9,11 +9,28 @@ enum pte_runtime_state {
     PTE_RUNTIME_INITIALIZED
 };
 
+/*
+ * libstdc++ and libgcc refer to pthread functions weakly, and a weak reference
+ * does not pull anything out of an archive: the linker leaves the call out.
+ * They take pthread_cancel() as the sign that threads exist and then rely on
+ * all the others.  So every program that uses this library gets all of them.
+ * One function per source file is enough.
+ */
+#define PTE_ANCHOR(name) (void (*)(void))PTE_API(name)
+__attribute__((used)) static void (*const pte_anchors[])(void) = {
+    PTE_ANCHOR(pthread_cancel),
+    PTE_ANCHOR(pthread_cond_wait),
+    PTE_ANCHOR(pthread_create),
+    PTE_ANCHOR(pthread_key_create),
+    PTE_ANCHOR(pthread_mutex_lock),
+    PTE_ANCHOR(pthread_once),
+    PTE_ANCHOR(pthread_rwlock_rdlock),
+    PTE_ANCHOR(sched_yield),
+};
+
 static atomic_int pte_runtime_state = PTE_RUNTIME_UNINITIALIZED;
 static pte_os_uid_t pte_registry_mutex;
 static pte_os_uid_t pte_key_mutex;
-static pte_os_uid_t pte_once_mutex;
-static pte_os_uid_t pte_object_mutex;
 
 static int pte_runtime_create_mutex(pte_os_uid_t *result, const char *name)
 {
@@ -32,30 +49,11 @@ static int pte_runtime_initialize(void)
     result = pte_runtime_create_mutex(&pte_registry_mutex, "pte-registry");
     if (result != 0)
         return result;
-
     result = pte_runtime_create_mutex(&pte_key_mutex, "pte-keys");
-    if (result != 0)
-        goto delete_registry;
-
-    result = pte_runtime_create_mutex(&pte_once_mutex, "pte-once");
-    if (result != 0)
-        goto delete_keys;
-
-    result = pte_runtime_create_mutex(&pte_object_mutex, "pte-objects");
-    if (result != 0)
-        goto delete_once;
-
-    return 0;
-
-delete_once:
-    (void)pte_os_mutex_delete(pte_once_mutex);
-    pte_once_mutex = 0;
-delete_keys:
-    (void)pte_os_mutex_delete(pte_key_mutex);
-    pte_key_mutex = 0;
-delete_registry:
-    (void)pte_os_mutex_delete(pte_registry_mutex);
-    pte_registry_mutex = 0;
+    if (result != 0) {
+        (void)pte_os_mutex_delete(pte_registry_mutex);
+        pte_registry_mutex = 0;
+    }
     return result;
 }
 
@@ -99,14 +97,4 @@ pte_os_uid_t pte_runtime_registry_mutex(void)
 pte_os_uid_t pte_runtime_key_mutex(void)
 {
     return pte_key_mutex;
-}
-
-pte_os_uid_t pte_runtime_once_mutex(void)
-{
-    return pte_once_mutex;
-}
-
-pte_os_uid_t pte_runtime_object_mutex(void)
-{
-    return pte_object_mutex;
 }

@@ -13,6 +13,8 @@
 #define PTE_API(name) name
 #endif
 
+struct timeb;
+
 typedef uint32_t pte_pthread_t;
 typedef struct pte_attr *pte_pthread_attr_t;
 typedef struct pte_mutex *pte_pthread_mutex_t;
@@ -73,6 +75,7 @@ enum {
     PTE_SEM_VALUE_MAX = 32767
 };
 
+#define PTE_SEM_FAILED ((pte_sem_t *)NULL)
 #define PTE_PTHREAD_CANCELED ((void *)(intptr_t)-1)
 #define PTE_PTHREAD_MUTEX_INITIALIZER \
     ((pte_pthread_mutex_t)(intptr_t)-1)
@@ -130,6 +133,17 @@ int PTE_API(pthread_attr_setinheritsched)(pte_pthread_attr_t *attr,
 int PTE_API(pthread_attr_getscope)(const pte_pthread_attr_t *attr,
                                    int *scope);
 int PTE_API(pthread_attr_setscope)(pte_pthread_attr_t *attr, int scope);
+int PTE_API(pthread_attr_getaffinity_np)(const pte_pthread_attr_t *attr,
+                                         size_t cpusetsize,
+                                         pte_cpu_set_t *cpuset);
+int PTE_API(pthread_attr_setaffinity_np)(pte_pthread_attr_t *attr,
+                                         size_t cpusetsize,
+                                         const pte_cpu_set_t *cpuset);
+int PTE_API(pthread_getattr_np)(pte_pthread_t thread,
+                                pte_pthread_attr_t *attr);
+int PTE_API(pthread_setname_np)(pte_pthread_t thread, const char *name);
+int PTE_API(pthread_getname_np)(pte_pthread_t thread, char *name,
+                                size_t size);
 
 int PTE_API(pthread_create)(pte_pthread_t *thread,
                             const pte_pthread_attr_t *attr,
@@ -147,6 +161,7 @@ int PTE_API(pthread_once)(pte_pthread_once_t *once_control,
 int PTE_API(pthread_setschedparam)(
     pte_pthread_t thread, int policy,
     const struct pte_sched_param *param);
+int PTE_API(pthread_setschedprio)(pte_pthread_t thread, int priority);
 int PTE_API(pthread_getschedparam)(pte_pthread_t thread, int *policy,
                                    struct pte_sched_param *param);
 int PTE_API(pthread_setaffinity_np)(pte_pthread_t thread,
@@ -218,6 +233,10 @@ int PTE_API(pthread_cond_wait)(pte_pthread_cond_t *cond,
 int PTE_API(pthread_cond_timedwait)(pte_pthread_cond_t *cond,
                                     pte_pthread_mutex_t *mutex,
                                     const struct timespec *absolute);
+int PTE_API(pthread_cond_clockwait)(pte_pthread_cond_t *cond,
+                                    pte_pthread_mutex_t *mutex,
+                                    clockid_t clock_id,
+                                    const struct timespec *absolute);
 int PTE_API(pthread_cond_signal)(pte_pthread_cond_t *cond);
 int PTE_API(pthread_cond_broadcast)(pte_pthread_cond_t *cond);
 
@@ -266,10 +285,10 @@ int PTE_API(sem_timedwait)(pte_sem_t *sem,
                            const struct timespec *absolute);
 int PTE_API(sem_post)(pte_sem_t *sem);
 int PTE_API(sem_post_multiple)(pte_sem_t *sem, int count);
-int PTE_API(sem_open)(const char *name, int oflag, mode_t mode,
-                      unsigned int value);
+pte_sem_t *PTE_API(sem_open)(const char *name, int oflag, ...);
 int PTE_API(sem_close)(pte_sem_t *sem);
 int PTE_API(sem_unlink)(const char *name);
+int PTE_API(sem_wait_nocancel)(pte_sem_t *sem);
 int PTE_API(sem_getvalue)(pte_sem_t *sem, int *value);
 
 pte_pthread_t PTE_API(pthread_self)(void);
@@ -279,5 +298,17 @@ int PTE_API(sched_get_priority_min)(int policy);
 int PTE_API(sched_get_priority_max)(int policy);
 int PTE_API(sched_setscheduler)(pid_t pid, int policy);
 int PTE_API(sched_getscheduler)(pid_t pid);
+int PTE_API(sched_setaffinity)(pid_t pid, size_t cpusetsize,
+                               const pte_cpu_set_t *cpuset);
+int PTE_API(sched_getaffinity)(pid_t pid, size_t cpusetsize,
+                               pte_cpu_set_t *cpuset);
+
+/* From the VitaSDK library. */
+extern unsigned int PTE_API(_pthread_stack_default_user)
+    __attribute__((weak));
+int PTE_API(__sched_cpucount)(const pte_cpu_set_t *set);
+int PTE_API(ftime)(struct timeb *result);
+void PTE_API(pthread_terminate)(void);
+void *PTE_API(pthread_timechange_handler_np)(void *arg);
 
 #endif

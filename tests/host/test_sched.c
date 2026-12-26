@@ -120,9 +120,10 @@ static int priority_ranges_validate_policy(void)
     PTE_EXPECT_EQ(PTE_API(sched_get_priority_max)(PTE_SCHED_OTHER),
                   PTE_PTHREAD_PRIORITY_MAX);
 
-    errno = 0;
-    PTE_EXPECT_EQ(PTE_API(sched_get_priority_min)(PTE_SCHED_FIFO), -1);
-    PTE_EXPECT_EQ(errno, EINVAL);
+    PTE_EXPECT_EQ(PTE_API(sched_get_priority_min)(PTE_SCHED_FIFO),
+                  PTE_PTHREAD_PRIORITY_MIN);
+    PTE_EXPECT_EQ(PTE_API(sched_get_priority_max)(PTE_SCHED_RR),
+                  PTE_PTHREAD_PRIORITY_MAX);
     errno = 0;
     PTE_EXPECT_EQ(PTE_API(sched_get_priority_max)(99), -1);
     PTE_EXPECT_EQ(errno, EINVAL);
@@ -218,10 +219,35 @@ static int affinity_round_trip_and_validation(void)
     PTE_EXPECT_EQ(PTE_API(pthread_setaffinity_np)(
                       thread, sizeof(mask), &mask),
                   EINVAL);
+    mask = 16;
+    PTE_EXPECT_EQ(PTE_API(pthread_setaffinity_np)(
+                      thread, sizeof(mask), &mask),
+                  EINVAL);
+
+    /* Core 3 is for the kernel to grant or refuse. */
     mask = 8;
     PTE_EXPECT_EQ(PTE_API(pthread_setaffinity_np)(
                       thread, sizeof(mask), &mask),
                   EINVAL);
+    pte_host_allow_system_core(1);
+    PTE_EXPECT_EQ(PTE_API(pthread_setaffinity_np)(
+                      thread, sizeof(mask), &mask),
+                  0);
+    mask = 0;
+    PTE_EXPECT_EQ(PTE_API(pthread_getaffinity_np)(
+                      thread, sizeof(mask), &mask),
+                  0);
+    PTE_EXPECT_EQ(mask, 8);
+    mask = 15;
+    PTE_EXPECT_EQ(PTE_API(pthread_setaffinity_np)(
+                      thread, sizeof(mask), &mask),
+                  0);
+    PTE_EXPECT_EQ(PTE_API(pthread_getaffinity_np)(
+                      thread, sizeof(mask), &mask),
+                  0);
+    PTE_EXPECT_EQ(mask, 15);
+    PTE_EXPECT_EQ(PTE_API(pthread_num_processors_np)(), 3);
+    pte_host_allow_system_core(0);
 
     mask = 1;
     PTE_EXPECT_EQ(PTE_API(pthread_setaffinity_np)(
@@ -357,7 +383,6 @@ static int compatibility_stubs_and_concurrency(void)
     PTE_EXPECT_EQ(PTE_API(pthread_setconcurrency)(0), 0);
     PTE_EXPECT_EQ(PTE_API(pthread_getconcurrency)(), 0);
 
-    PTE_EXPECT_EQ(PTE_API(pthread_sigmask)(0, NULL, NULL), ENOTSUP);
     PTE_EXPECT_EQ(PTE_API(pthread_atfork)(NULL, NULL, NULL), ENOSYS);
 
     errno = 0;
@@ -367,7 +392,7 @@ static int compatibility_stubs_and_concurrency(void)
     PTE_EXPECT_EQ(PTE_API(sched_setscheduler)(0, PTE_SCHED_FIFO), -1);
     PTE_EXPECT_EQ(errno, ENOSYS);
     errno = 0;
-    PTE_EXPECT_EQ(PTE_API(sched_getscheduler)(1), -1);
+    PTE_EXPECT_EQ(PTE_API(sched_getscheduler)(-5), -1);
     PTE_EXPECT_EQ(errno, ESRCH);
 
     sched_gate_init(&gate);
@@ -376,7 +401,7 @@ static int compatibility_stubs_and_concurrency(void)
                   0);
     PTE_EXPECT_EQ(wait_for_atomic(&gate.ready, 1), 0);
     PTE_EXPECT_EQ(PTE_API(pthread_kill)(thread, 0), 0);
-    PTE_EXPECT_EQ(PTE_API(pthread_kill)(thread, 1), ENOTSUP);
+    PTE_EXPECT_EQ(PTE_API(pthread_kill)(thread, 1), EINVAL);
     atomic_store_explicit(&gate.release, 1, memory_order_release);
     PTE_EXPECT_EQ(PTE_API(pthread_join)(thread, NULL), 0);
     PTE_EXPECT_EQ(PTE_API(pthread_kill)(thread, 0), ESRCH);

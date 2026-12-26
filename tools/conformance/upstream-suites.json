@@ -1,0 +1,530 @@
+{
+  "libc-test": {
+    "checkout": "build/external/libc-test-63e36e93",
+    "base": "src",
+    "include": [
+      "src/common"
+    ],
+    "sources": [
+      "src/common/print.c"
+    ],
+    "tests": [
+      "src/functional/pthread_*.c",
+      "src/functional/sem_init.c",
+      "src/functional/tls_*.c",
+      "src/regression/pthread*.c",
+      "src/functional/sem_open.c",
+      "src/regression/sem_close-unmap.c"
+    ],
+    "skip": {
+      "functional/tls_*_dlopen.c": "loads a shared object at run time",
+      "functional/tls_*_dso.c": "is a shared object, not a test",
+      "functional/pthread_robust.c": "robust mutexes are not provided",
+      "functional/pthread_mutex_pi.c": "priority-inheritance mutexes are not provided",
+      "functional/pthread_cancel.c": "needs a thread to be canceled while it runs its own code",
+      "regression/pthread-robust-detach.c": "robust mutexes are not provided",
+      "regression/pthread_atfork-errno-clobber.c": "needs fork",
+      "regression/pthread_create-oom.c": "limits the memory of the process with setrlimit"
+    },
+    "vita_skip": {
+      "regression/pthread_condattr_setclock.c": "needs CLOCK_PROCESS_CPUTIME_ID",
+      "regression/pthread_exit-dtor.c": "needs fork",
+      "functional/pthread_cancel-points.c": "needs sockets, POSIX shared memory, and mman.h"
+    },
+    "extra_sources": {
+      "functional/tls_align.c": [
+        "src/functional/tls_align_dso.c"
+      ]
+    }
+  },
+  "pthreads4w": {
+    "checkout": "build/external/pthreads4w-8e467a62",
+    "base": "tests",
+    "force_include": [
+      "shim/win32_tests.h"
+    ],
+    "tests": [
+      "tests/*.c"
+    ],
+    "skip": {
+      "cancel9.c": "needs cancellable sockets",
+      "openmp1.c": "needs OpenMP",
+      "bench*.c": "is a benchmark",
+      "tryentercs*.c": "tests Win32 critical sections",
+      "robust*.c": "robust mutexes are not provided",
+      "reinit1.c": "reads the pthreads-win32 thread sequence number",
+      "sequence1.c": "reads the pthreads-win32 thread sequence number",
+      "sizes.c": "prints the sizes of pthreads-win32 internals",
+      "condvar2.c": "reads pthreads-win32 internals; its winpthreads copy runs instead",
+      "condvar2_1.c": "reads pthreads-win32 internals; its winpthreads copy runs instead",
+      "condvar3_1.c": "reads pthreads-win32 internals; its winpthreads copy runs instead",
+      "condvar3_2.c": "reads pthreads-win32 internals; its winpthreads copy runs instead",
+      "cancel1.c": "needs a thread to be canceled while it runs its own code",
+      "cancel[35].c": "needs a thread to be canceled while it runs its own code",
+      "cancel6a.c": "needs a thread to be canceled while it runs its own code",
+      "reuse*.c": "reads the counter inside the pthreads-win32 thread handle",
+      "exception*": "compiled as C, these tests check nothing",
+      "affinity[45].c": "compares with the affinity that Win32 reports for the same thread",
+      "name_np2.c": "uses pthread_attr_setname_np, which only pthreads4w has",
+      "semaphore4t.c": "reads the fields of a Win32 FILETIME; its winpthreads copy runs instead",
+      "join4.c": "uses pthread_timedjoin_np and pthread_tryjoin_np, GNU extensions that are not provided",
+      "context*.c": "changes the registers of a suspended thread, which user code cannot do",
+      "inherit1.c": "compares with the priority that Win32 reports for the same thread",
+      "priority*.c": "compares with the priority that Win32 reports for the same thread"
+    },
+    "shim_include": [
+      "shim/windows_headers"
+    ],
+    "vita_skip": {
+      "once2.c": "keeps 1000 unjoined threads, and the kernel allows about 126",
+      "once3.c": "keeps 1000 unjoined threads, and the kernel allows about 126",
+      "exit1.c": "expects the process to end with its last pthread; the library cannot see raw SCE threads, so it leaves the process running",
+      "once4.c": "keeps 1000 unjoined threads, and the kernel allows about 126"
+    },
+    "adapt": [
+      {
+        "tests": "*.c",
+        "reason": "pthread_t is a number here, not a structure around a Win32 handle",
+        "replace": [
+          [
+            "\\.p\\s*!=\\s*NULL",
+            " != 0"
+          ],
+          [
+            "\\.p\\s*==\\s*NULL",
+            " == 0"
+          ]
+        ]
+      },
+      {
+        "tests": "condvar1_[12].c",
+        "reason": "RAND_MAX is larger than on Windows, and the original expression overflows",
+        "replace": [
+          [
+            "\\(NUM_CV - 1\\) \\* rand\\(\\) / RAND_MAX",
+            "rand() % NUM_CV"
+          ],
+          [
+            "\\(NUM_LOOPS - 1\\) \\* rand\\(\\) / RAND_MAX",
+            "rand() % NUM_LOOPS"
+          ]
+        ]
+      },
+      {
+        "tests": "timeouts.c",
+        "reason": "pthread functions return the error instead of setting errno",
+        "replace": [
+          [
+            "errno == ETIMEDOUT",
+            "result == ETIMEDOUT"
+          ]
+        ]
+      },
+      {
+        "tests": "*.c",
+        "reason": "casts pointers to int to pointers to long, which is larger on the host",
+        "replace": [
+          [
+            "\\(long\\s*\\*\\)\\s*&",
+            "&"
+          ]
+        ]
+      }
+    ],
+    "shim_sources": [
+      "shim/win32_threads.c"
+    ],
+    "host_skip": {
+      "errno1.c": "fails because nanosleep on macOS changes errno even when it succeeds"
+    }
+  },
+  "winpthreads": {
+    "checkout": "build/external/mingw-w64-6944a25d",
+    "base": "mingw-w64-libraries/winpthreads/tests",
+    "force_include": [
+      "shim/win32_tests.h"
+    ],
+    "tests": [
+      "mingw-w64-libraries/winpthreads/tests/*/*.c"
+    ],
+    "skip": {
+      "benchtests/*": "is a benchmark",
+      "clock/*": "tests clock functions that the C library provides",
+      "misc/*": "tests Win32 critical sections or DLL loading",
+      "*/cancel9.c": "needs cancellable sockets",
+      "pthread_mutex/*robust*": "robust mutexes are not provided",
+      "pthread_mutex/attr-prioceiling.c": "priority-ceiling mutexes are not provided",
+      "pthread_mutex/attr-protocol.c": "priority protocols are not provided",
+      "pthread_mutex/attr-pshared.c": "expects ENOSYS for shared attributes; they are accepted here, as in VitaSDK",
+      "pthread_spinlock/spinlock-static-race.c": "compares copies of the lock, whose value names its holder",
+      "exceptions/*": "compiled as C, these tests check nothing",
+      "pthread_cancel/cancel[135].c": "needs a thread to be canceled while it runs its own code",
+      "pthread_cancel/cancel6a.c": "needs a thread to be canceled while it runs its own code",
+      "pthread_misc/reuse*.c": "reads the counter inside the winpthreads thread handle",
+      "*/context*.c": "changes the registers of a suspended thread, which user code cannot do",
+      "*/inherit1.c": "compares with the priority that Win32 reports for the same thread",
+      "*/priority*.c": "compares with the priority that Win32 reports for the same thread",
+      "pthread_spinlock/spinlock-threaded.c": "unlocks a spinlock from another thread and expects EPERM; as in VitaSDK, that succeeds"
+    },
+    "include": [
+      "mingw-w64-libraries/winpthreads/tests"
+    ],
+    "shim_include": [
+      "shim/windows_headers"
+    ],
+    "host_skip": {
+      "pthread_barrier/barrier3.c": "reads an int out of a 64-bit pointer that it never fully sets",
+      "pthread_misc/errno1.c": "fails because nanosleep on macOS changes errno even when it succeeds",
+      "pthread_create/fenv-inherit.c": "macOS has no feenableexcept"
+    },
+    "vita_skip": {
+      "pthread_once/once2.c": "keeps 1000 unjoined threads, and the kernel allows about 126",
+      "pthread_once/once3.c": "keeps 1000 unjoined threads, and the kernel allows about 126",
+      "pthread_exit/exit1.c": "expects the process to end with its last pthread; the library cannot see raw SCE threads, so it leaves the process running",
+      "pthread_once/once4.c": "keeps 1000 unjoined threads, and the kernel allows about 126"
+    },
+    "adapt": [
+      {
+        "tests": "*.c",
+        "reason": "pthread_t is a number here, not a structure around a Win32 handle",
+        "replace": [
+          [
+            "\\.p\\s*!=\\s*NULL",
+            " != 0"
+          ],
+          [
+            "\\.p\\s*==\\s*NULL",
+            " == 0"
+          ]
+        ]
+      },
+      {
+        "tests": "*/condvar1_[12].c",
+        "reason": "RAND_MAX is larger than on Windows, and the original expression overflows",
+        "replace": [
+          [
+            "\\(NUM_CV - 1\\) \\* rand\\(\\) / RAND_MAX",
+            "rand() % NUM_CV"
+          ],
+          [
+            "\\(NUM_LOOPS - 1\\) \\* rand\\(\\) / RAND_MAX",
+            "rand() % NUM_LOOPS"
+          ]
+        ]
+      },
+      {
+        "tests": "*.c",
+        "reason": "casts pointers to int to pointers to long, which is larger on the host",
+        "replace": [
+          [
+            "\\(long\\s*\\*\\)\\s*&",
+            "&"
+          ]
+        ]
+      }
+    ],
+    "shim_sources": [
+      "shim/win32_threads.c"
+    ]
+  },
+  "zephyr": {
+    "checkout": "build/external/zephyr-f285ae54",
+    "base": "tests/subsys/portability/posix",
+    "shim_include": [
+      "shim"
+    ],
+    "shim_sources": [
+      "shim/ztest_main.c"
+    ],
+    "tests": [
+      "tests/subsys/portability/posix/barriers/src/*.c",
+      "tests/subsys/portability/posix/rwlocks/src/*.c",
+      "tests/subsys/portability/posix/semaphores/src/*.c",
+      "tests/subsys/portability/posix/spinlocks/src/*.c",
+      "tests/subsys/portability/posix/threads_base/src/*.c",
+      "tests/subsys/portability/posix/threads_ext/src/*.c",
+      "tests/subsys/portability/posix/pthread_static_init/src/*.cpp",
+      "tests/subsys/portability/posix/non_portable/src/*.c",
+      "tests/subsys/portability/posix/xsi_threads_ext/src/*.c"
+    ],
+    "skip": {
+      "threads_base/src/main.c": "only declares the suites of its sibling files"
+    },
+    "include": [
+      "tests/subsys/portability/posix/common/include"
+    ],
+    "skip_cases": {
+      "threads_base/src/cond.c": [
+        "test_cond_resource_exhausted"
+      ],
+      "threads_base/src/mutex.c": [
+        "test_mutex_resource_exhausted"
+      ],
+      "threads_base/src/key.c": [
+        "test_correct_key_is_deleted",
+        "test_thread_specific_data_deallocation"
+      ],
+      "rwlocks/src/main.c": [
+        "test_rwlock_static_initializer_concurrent_lazy_init"
+      ],
+      "spinlocks/src/main.c": [
+        "test_spin_descriptor_leak"
+      ],
+      "threads_base/src/pthread.c": [
+        "test_pthread_priority_conversion"
+      ],
+      "threads_base/src/pthread_attr.c": [
+        "test_pthread_attr_setinheritsched",
+        "test_pthread_attr_policy_and_priority_limits",
+        "test_pthread_attr_getinheritsched"
+      ],
+      "non_portable/src/main.c": [
+        "test_pthread_tryjoin_np",
+        "test_pthread_timedjoin_np"
+      ],
+      "xsi_threads_ext/src/main.c": [
+        "test_pthread_set_get_concurrency"
+      ]
+    },
+    "skip_cases_reason": "These cases assert the size of Zephyr object pools, the reuse of a key value, a changed handle after first use, how Zephyr maps its own priorities to POSIX ones, its default for the inherit-scheduler attribute, or the GNU timed and nonblocking joins.",
+    "adapt": [
+      {
+        "tests": "spinlocks/src/main.c",
+        "reason": "a destroyed spinlock reads as 0 here",
+        "replace": [
+          [
+            "\\(pthread_spinlock_t\\)-1",
+            "(pthread_spinlock_t)0"
+          ]
+        ]
+      },
+      {
+        "tests": "barriers/src/main.c",
+        "reason": "writes to a member of Zephyr's attribute structure",
+        "replace": [
+          [
+            "\\n\\tattr\\.pshared = 42;\\n[^\\n]*",
+            ""
+          ]
+        ]
+      },
+      {
+        "tests": "semaphores/src/main.c",
+        "reason": "shared semaphores are accepted, and a NULL deadline means none, as in VitaSDK",
+        "replace": [
+          [
+            "\\n\\tzassert_equal\\(sem_init\\(sem, 1, 0\\), -1\\);\\n[^\\n]*",
+            ""
+          ],
+          [
+            "\\n\\tzassert_equal\\(sem_timedwait\\(sem, NULL\\), -1\\);\\n[^\\n]*",
+            ""
+          ]
+        ]
+      },
+      {
+        "tests": "threads_base/src/pthread.c",
+        "reason": "priorities start at 128 here, not at 0, and SCHED_OTHER is the only policy",
+        "replace": [
+          [
+            "int prio = 0;",
+            "int prio = sched_get_priority_min(SCHED_OTHER);"
+          ],
+          [
+            "param\\.sched_priority = N_THR_T - id;",
+            "param.sched_priority = sched_get_priority_min(SCHED_OTHER) + N_THR_T - id;"
+          ],
+          [
+            "pthread_setschedparam\\(self, SCHED_RR",
+            "pthread_setschedparam(self, SCHED_OTHER"
+          ]
+        ]
+      },
+      {
+        "tests": "threads_base/src/pthread_attr.c",
+        "reason": "priorities start at 128 here, not at 0",
+        "replace": [
+          [
+            "struct sched_param param = \\{0\\};",
+            "struct sched_param param = {sched_get_priority_min(SCHED_OTHER)};"
+          ]
+        ]
+      },
+      {
+        "tests": "semaphores/src/main.c",
+        "reason": "counts entries in Zephyr's internal list",
+        "replace": [
+          [
+            "zassert_equal\\(nsem_get_[^;]*;",
+            ""
+          ]
+        ]
+      }
+    ]
+  },
+  "libstdc++": {
+    "checkout": "build/external/gcc-15.2.0",
+    "base": "libstdc++-v3/testsuite/30_threads",
+    "language": "c++",
+    "dejagnu": true,
+    "include": [
+      "libstdc++-v3/testsuite/util"
+    ],
+    "tests": [
+      "libstdc++-v3/testsuite/30_threads/**/*.cc"
+    ],
+    "skip": {
+      "this_thread/60421.cc": "interrupts a sleep with a POSIX signal",
+      "async/forced_unwind.cc": "expects pthread_exit to unwind C++ frames, which is not standard; here it runs the cleanup handlers and leaves with longjmp, as in VitaSDK",
+      "packaged_task/forced_unwind.cc": "expects pthread_exit to unwind C++ frames, which is not standard; here it runs the cleanup handlers and leaves with longjmp, as in VitaSDK",
+      "thread/members/hardware_concurrency.cc": "libstdc++ asks newlib for the number of processors, and newlib does not know it"
+    },
+    "vita_only": true
+  },
+  "bionic": {
+    "checkout": "build/external/bionic-f22516cb",
+    "base": "tests",
+    "language": "c++",
+    "gtest": true,
+    "force_include": [
+      "shim/bionic_tests.h"
+    ],
+    "shim_sources": [
+      "shim/bionic_main.cpp"
+    ],
+    "tests": [
+      "tests/pthread_test.cpp",
+      "tests/semaphore_test.cpp",
+      "tests/thread_local_test.cpp",
+      "tests/__cxa_thread_atexit_test.cpp",
+      "tests/sched_test.cpp"
+    ],
+    "drop_includes": "^#include (?:\"|<(?:gtest|android-base|malloc|signal|sys/(?!cdefs)|unwind|inttypes))",
+    "drop_blocks": {
+      "pthread_test.cpp": [
+        "TestBug37410",
+        "SignalHandlerFn",
+        "pthread_kill__in_signal_handler_helper",
+        "RwlockKindTestHelper",
+        "GetStackSignalHandlerArg",
+        "getstack_signal_handler_arg",
+        "getstack_signal_handler",
+        "GetThreadPriority",
+        "PIMutexWakeupHelper",
+        "pthread_mutex_timedlock_pi_helper",
+        "StrictAlignmentAllocator",
+        "FrameCounter",
+        "signal_handler_backtrace",
+        "signal_handler_logging",
+        "signal_handler_snprintf",
+        "SignalHandlerOnAltStack",
+        "sme_state_checking_thread",
+        "create_thread",
+        "signal_handler_on_altstack_done",
+        "android_run_on_all_threads"
+      ],
+      "semaphore_test.cpp": [
+        "sem_wait_test_signal_handler",
+        "SemWaitEINTRThreadFn",
+        "android_set_application_target_sdk_version"
+      ],
+      "__cxa_thread_atexit_test.cpp": [
+        "ClassWithDtorForMainThread",
+        "class_with_dtor_for_main_thread",
+        "thread_atexit_main",
+        "thread_atexit_fn1",
+        "thread_atexit_fn2",
+        "thread_atexit_from_atexit",
+        "thread_atexit_fn3",
+        "thread_atexit_fn4",
+        "thread_atexit_fn5",
+        "thread_main",
+        "__cxa_thread_atexit_impl"
+      ],
+      "sched_test.cpp": [
+        "child_fn"
+      ]
+    },
+    "host_drop_blocks": {
+      "pthread_test.cpp": [
+        "JoinFn"
+      ]
+    },
+    "skip": {
+      "*_DeathTest.*": "expects the process to abort on an invalid thread",
+      "*.pthread_key_fork": "needs fork",
+      "*.pthread_atfork*": "needs fork",
+      "*.pthread_create_EAGAIN": "asks for a 4 GiB stack to exhaust virtual memory",
+      "*.pthread_create__mmap_failures": "exhausts virtual memory mappings",
+      "*.pthread_kill__in*": "needs POSIX signals",
+      "*.pthread_kill__exited_thread": "needs POSIX signals",
+      "*.big_enough_signal_stack": "needs POSIX signals",
+      "*.sem_wait_EINTR*": "needs POSIX signals",
+      "*.pthread_getcpuclockid*": "needs per-thread CPU clocks",
+      "*.pthread_rwlock_kind_*": "uses the GNU rwlock kinds",
+      "*.pthread_mutexattr_protocol": "priority-inheritance mutexes are not provided",
+      "*_pi": "priority-inheritance mutexes are not provided",
+      "*_pi_wakeup": "priority-inheritance mutexes are not provided",
+      "*_takes_effect": "needs SCHED_FIFO",
+      "*_SCHED_RESET_ON_FORK": "needs SCHED_FIFO",
+      "*.pthread_create_with_sme*": "tests an AArch64 extension",
+      "__cxa_thread_atexit_test.cpp:thread_local.dtor_for_main_thread": "checks the output of a child process",
+      "__cxa_thread_atexit_test.cpp:__cxa_thread_atexit_impl.*": "calls a Bionic internal",
+      "*.pthread_attr_setinheritsched__PTHREAD_INHERIT_SCHED__PTHREAD_EXPLICIT_SCHED": "stores a priority and policy that the attribute calls already refuse",
+      "*.pthread_attr_setguardsize_reasonable": "asks for a guard of 32 KiB; the kernel gives every stack exactly one page",
+      "*.pthread_attr_setguardsize_needs_rounding": "asks for a guard of 32 KiB; the kernel gives every stack exactly one page",
+      "*.pthread_attr_setguardsize_enormous": "asks for a guard of 1 MiB; the kernel gives every stack exactly one page",
+      "*.pthread_attr_getstack__main_thread": "requires the main thread to have no guard page; on the Vita it has one",
+      "*.pthread_attr_getstack_18909500": "needs POSIX signals",
+      "*.pthread_sigmask*": "needs a signal to be delivered to another thread",
+      "sched_test.cpp:sched.clone*": "tests clone, which only Linux has",
+      "sched_test.cpp:sched.cpu_alloc*": "uses CPU sets of variable size, which only Linux has",
+      "sched_test.cpp:sched.cpu_s_macros": "uses CPU sets of variable size, which only Linux has",
+      "sched_test.cpp:sched.cpu_op_s_macros": "uses CPU sets of variable size, which only Linux has",
+      "sched_test.cpp:sched.cpu_equal_s": "uses CPU sets of variable size, which only Linux has",
+      "sched_test.cpp:sched.sched_*attr*": "tests a Linux system call",
+      "sched_test.cpp:sched.sched_get_priority_min_sched_get_priority_max": "asks for the priorities of SCHED_BATCH and SCHED_IDLE, which only Linux has",
+      "sched_test.cpp:sched.sched_getscheduler_sched_setscheduler": "changes the policy to Linux's SCHED_BATCH",
+      "*setname_np*PR_SET_DUMPABLE": "uses a Linux process setting",
+      "*.pthread_attr_getstack_in_signal_handler": "needs POSIX signals",
+      "*.pthread_rwlockattr_smoke": "uses the GNU rwlock kinds"
+    },
+    "host_skip": {
+      "*.pthread_join__multijoin": "passes a pthread_t through a pointer, which has another size here",
+      "*.pthread_key_destructors": "uses std::thread, which is not a thread of this library here",
+      "*.pthread_no_op_detach_after_join": "passes a pthread_t through a pointer, which has another size here"
+    },
+    "adapt": [
+      {
+        "tests": "*signal_clockwait_*",
+        "reason": "pthread_cond_clockwait exists here as well",
+        "replace": [
+          [
+            "defined\\(__BIONIC__\\)",
+            "1"
+          ]
+        ]
+      },
+      {
+        "tests": "*.pthread_attr_setstacksize",
+        "reason": "expects a size to be rounded up, as POSIX does, not down as in glibc",
+        "replace": [
+          [
+            "defined\\(__BIONIC__\\)",
+            "1"
+          ]
+        ]
+      },
+      {
+        "tests": "*.pthread_no_op_detach_after_join",
+        "reason": "detaching a thread that is being joined fails, as in Bionic",
+        "replace": [
+          [
+            "defined\\(__BIONIC__\\)",
+            "1"
+          ]
+        ]
+      }
+    ]
+  }
+}

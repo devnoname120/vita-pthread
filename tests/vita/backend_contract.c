@@ -36,13 +36,8 @@ int (*const pte_contract_mutex_delete)(pte_os_uid_t) =
     pte_os_mutex_delete;
 int (*const pte_contract_mutex_lock)(pte_os_uid_t, int, uint32_t *) =
     pte_os_mutex_lock;
-int (*const pte_contract_mutex_try_lock)(pte_os_uid_t, int) =
-    pte_os_mutex_try_lock;
 int (*const pte_contract_mutex_unlock)(pte_os_uid_t, int) =
     pte_os_mutex_unlock;
-int (*const pte_contract_mutex_get_info)(
-    pte_os_uid_t, struct pte_os_mutex_info *) =
-    pte_os_mutex_get_info;
 
 pte_os_uid_t (*const pte_contract_event_create)(const char *, uint32_t) =
     pte_os_event_create;
@@ -59,25 +54,6 @@ int (*const pte_contract_event_wait)(pte_os_uid_t, uint32_t, unsigned,
                                      uint32_t *, uint32_t *) =
     pte_os_event_wait;
 
-pte_os_uid_t (*const pte_contract_rwlock_create)(const char *, unsigned) =
-    pte_os_rwlock_create;
-int (*const pte_contract_rwlock_delete)(pte_os_uid_t) =
-    pte_os_rwlock_delete;
-int (*const pte_contract_rwlock_read_lock)(pte_os_uid_t, uint32_t *) =
-    pte_os_rwlock_read_lock;
-int (*const pte_contract_rwlock_write_lock)(pte_os_uid_t, uint32_t *) =
-    pte_os_rwlock_write_lock;
-int (*const pte_contract_rwlock_try_read_lock)(pte_os_uid_t) =
-    pte_os_rwlock_try_read_lock;
-int (*const pte_contract_rwlock_try_write_lock)(pte_os_uid_t) =
-    pte_os_rwlock_try_write_lock;
-int (*const pte_contract_rwlock_read_unlock)(pte_os_uid_t) =
-    pte_os_rwlock_read_unlock;
-int (*const pte_contract_rwlock_write_unlock)(pte_os_uid_t) =
-    pte_os_rwlock_write_unlock;
-int (*const pte_contract_rwlock_get_info)(
-    pte_os_uid_t, struct pte_os_rwlock_info *) =
-    pte_os_rwlock_get_info;
 
 int (*const pte_contract_clock_get)(enum pte_os_clock,
                                     pte_os_time_us_t *) =

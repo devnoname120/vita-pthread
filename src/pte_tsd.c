@@ -3,8 +3,28 @@
 #include <errno.h>
 #include <stdlib.h>
 
-static struct pte_key pte_keys[PTE_PTHREAD_KEYS_MAX];
-static size_t pte_key_count;
+/*
+ * A key is a token rather than an address: slot number in the low byte,
+ * generation above it.  Deleted slots are reused, and a value stored under a
+ * deleted key can never be read through the key that later occupies its slot.
+ *
+ * Values belong to one thread and only that thread touches them, so reading
+ * and writing them takes no lock.
+ */
+enum {
+    PTE_KEY_SLOT_BITS = 8,
+    PTE_KEY_SLOT_MASK = (1 << PTE_KEY_SLOT_BITS) - 1,
+    PTE_KEY_GENERATION_MASK = 0xffffff
+};
+
+struct pte_key_slot {
+    uintptr_t current;
+    uint32_t generation;
+    void (*destructor)(void *);
+};
+
+static struct pte_key_slot pte_key_slots[PTE_PTHREAD_KEYS_MAX];
+static size_t pte_key_next_slot;
 
 static int pte_key_lock(void)
 {
@@ -21,49 +41,32 @@ static void pte_key_unlock(void)
     (void)pte_os_mutex_unlock(pte_runtime_key_mutex(), 1);
 }
 
-static struct pte_key *pte_key_find_locked(pte_pthread_key_t key)
+static struct pte_key_slot *pte_key_find(pte_pthread_key_t key)
 {
-    size_t index;
+    uintptr_t slot = (uintptr_t)key & (uintptr_t)PTE_KEY_SLOT_MASK;
 
-    for (index = 0; index < pte_key_count; ++index) {
-        if (&pte_keys[index] == key)
-            return &pte_keys[index];
-    }
-    return NULL;
-}
-
-static struct pte_key *pte_key_validate_locked(pte_pthread_key_t key)
-{
-    struct pte_key *object = pte_key_find_locked(key);
-
-    if (object == NULL || object->magic != PTE_KEY_MAGIC ||
-        object->active == 0)
+    if (slot == 0U || slot > (uintptr_t)PTE_PTHREAD_KEYS_MAX)
         return NULL;
-    return object;
+    if (__atomic_load_n(&pte_key_slots[slot - 1U].current,
+                        __ATOMIC_ACQUIRE) != (uintptr_t)key)
+        return NULL;
+    return &pte_key_slots[slot - 1U];
 }
 
-static struct pte_tsd_assoc *pte_tsd_find(
-    struct pte_thread *record, struct pte_key *key,
-    struct pte_tsd_assoc **previous)
+static struct pte_tsd_assoc *pte_tsd_find(struct pte_thread *record,
+                                          pte_pthread_key_t key)
 {
-    struct pte_tsd_assoc *prior = NULL;
     struct pte_tsd_assoc *assoc = record->tsd;
 
-    while (assoc != NULL) {
-        if (assoc->key == key)
-            break;
-        prior = assoc;
+    while (assoc != NULL && assoc->key != key)
         assoc = assoc->next;
-    }
-    if (previous != NULL)
-        *previous = prior;
     return assoc;
 }
 
 int PTE_API(pthread_key_create)(pte_pthread_key_t *key,
                                 void (*destructor)(void *))
 {
-    struct pte_key *object;
+    size_t attempt;
     int error;
 
     if (key == NULL)
@@ -72,156 +75,140 @@ int PTE_API(pthread_key_create)(pte_pthread_key_t *key,
     error = pte_key_lock();
     if (error != 0)
         return error;
-    if (pte_key_count == PTE_PTHREAD_KEYS_MAX) {
-        pte_key_unlock();
-        return EAGAIN;
+    error = EAGAIN;
+    /* Take slots in turn, so that a stale key stays detectable longest. */
+    for (attempt = 0; attempt < (size_t)PTE_PTHREAD_KEYS_MAX; ++attempt) {
+        size_t index = pte_key_next_slot;
+        struct pte_key_slot *slot = &pte_key_slots[index];
+        uintptr_t token;
+
+        pte_key_next_slot = (index + 1U) % (size_t)PTE_PTHREAD_KEYS_MAX;
+        if (slot->current != 0U)
+            continue;
+        slot->generation = (slot->generation + 1U) &
+                           (uint32_t)PTE_KEY_GENERATION_MASK;
+        if (slot->generation == 0U)
+            slot->generation = 1U;
+        __atomic_store_n(&slot->destructor, destructor, __ATOMIC_RELEASE);
+        token = ((uintptr_t)slot->generation << PTE_KEY_SLOT_BITS) |
+                (index + 1U);
+        __atomic_store_n(&slot->current, token, __ATOMIC_RELEASE);
+        *key = (pte_pthread_key_t)token;
+        error = 0;
+        break;
     }
-    object = &pte_keys[pte_key_count];
-    object->magic = PTE_KEY_MAGIC;
-    object->id = (unsigned int)pte_key_count + 1U;
-    object->active = 1;
-    object->destructor = destructor;
-    ++pte_key_count;
-    *key = object;
     pte_key_unlock();
-    return 0;
+    return error;
 }
 
 int PTE_API(pthread_key_delete)(pte_pthread_key_t key)
 {
-    struct pte_key *object;
+    struct pte_key_slot *slot;
     int error = pte_key_lock();
 
     if (error != 0)
         return error;
-    object = pte_key_validate_locked(key);
-    if (object == NULL) {
-        pte_key_unlock();
-        return EINVAL;
+    slot = pte_key_find(key);
+    if (slot != NULL) {
+        __atomic_store_n(&slot->current, (uintptr_t)0, __ATOMIC_RELEASE);
     }
-    object->active = 0;
-    object->destructor = NULL;
     pte_key_unlock();
-    return 0;
+    return slot != NULL ? 0 : EINVAL;
 }
 
 int PTE_API(pthread_setspecific)(pte_pthread_key_t key,
                                  const void *value)
 {
     struct pte_thread *record = pte_thread_current_record();
-    struct pte_key *object;
     struct pte_tsd_assoc *assoc;
-    struct pte_tsd_assoc *previous;
-    int error;
 
     if (record == NULL)
         return EAGAIN;
-    error = pte_key_lock();
-    if (error != 0)
-        return error;
-    object = pte_key_validate_locked(key);
-    if (object == NULL) {
-        pte_key_unlock();
+    if (pte_key_find(key) == NULL)
         return EINVAL;
-    }
-    assoc = pte_tsd_find(record, object, &previous);
-    if (value == NULL) {
-        if (assoc != NULL) {
-            if (previous == NULL)
-                record->tsd = assoc->next;
-            else
-                previous->next = assoc->next;
-            free(assoc);
-        }
-        pte_key_unlock();
-        return 0;
-    }
-    if (assoc != NULL) {
-        assoc->value = (void *)value;
-        pte_key_unlock();
-        return 0;
-    }
-    assoc = malloc(sizeof(*assoc));
+    assoc = pte_tsd_find(record, key);
     if (assoc == NULL) {
-        pte_key_unlock();
-        return ENOMEM;
+        if (value == NULL)
+            return 0;
+        /* Entries never move or disappear while the thread runs, because its
+         * destructors may store values while the list is being walked. */
+        for (assoc = record->tsd; assoc != NULL; assoc = assoc->next) {
+            if (assoc->value == NULL || pte_key_find(assoc->key) == NULL)
+                break;
+        }
+        if (assoc == NULL) {
+            assoc = malloc(sizeof(*assoc));
+            if (assoc == NULL)
+                return ENOMEM;
+            assoc->next = record->tsd;
+            record->tsd = assoc;
+        }
+        assoc->key = key;
+        assoc->pass = 0U;
     }
-    assoc->key = object;
     assoc->value = (void *)value;
-    assoc->pending_destructor = NULL;
-    assoc->next = record->tsd;
-    record->tsd = assoc;
-    pte_key_unlock();
     return 0;
 }
 
 void *PTE_API(pthread_getspecific)(pte_pthread_key_t key)
 {
     struct pte_thread *record = pte_thread_current_record();
-    struct pte_key *object;
     struct pte_tsd_assoc *assoc;
-    void *value = NULL;
 
-    if (record == NULL || pte_key_lock() != 0)
+    if (record == NULL || pte_key_find(key) == NULL)
         return NULL;
-    object = pte_key_validate_locked(key);
-    if (object != NULL) {
-        assoc = pte_tsd_find(record, object, NULL);
-        if (assoc != NULL)
-            value = assoc->value;
-    }
-    pte_key_unlock();
-    return value;
+    assoc = pte_tsd_find(record, key);
+    return assoc == NULL ? NULL : assoc->value;
 }
 
-static struct pte_tsd_assoc *pte_tsd_collect_pass(
-    struct pte_thread *record)
+/* The destructor to run for this entry now, if any.  The key is checked again
+ * after reading the destructor, in case it was deleted or replaced between. */
+static void (*pte_tsd_destructor(const struct pte_tsd_assoc *assoc))(void *)
 {
-    struct pte_tsd_assoc **cursor = &record->tsd;
-    struct pte_tsd_assoc *work = NULL;
+    void (*destructor)(void *);
+    struct pte_key_slot *slot;
 
-    while (*cursor != NULL) {
-        struct pte_tsd_assoc *assoc = *cursor;
-        struct pte_key *key = pte_key_validate_locked(assoc->key);
-
-        *cursor = assoc->next;
-        if (key != NULL && key->destructor != NULL &&
-            assoc->value != NULL) {
-            assoc->pending_destructor = key->destructor;
-            assoc->next = work;
-            work = assoc;
-        } else {
-            free(assoc);
-        }
-    }
-    return work;
+    if (assoc->value == NULL)
+        return NULL;
+    slot = pte_key_find(assoc->key);
+    if (slot == NULL)
+        return NULL;
+    destructor = __atomic_load_n(&slot->destructor, __ATOMIC_ACQUIRE);
+    return pte_key_find(assoc->key) == slot ? destructor : NULL;
 }
 
+/*
+ * A key becomes NULL right before its own destructor and at no other time.  A
+ * destructor must still see every other key, including those that have none:
+ * C++ thread_local objects refer to each other this way.
+ */
 void pte_tsd_run_destructors(struct pte_thread *record)
 {
-    int pass;
+    unsigned int pass;
 
     if (record == NULL)
         return;
-    for (pass = 0; pass < PTE_PTHREAD_DESTRUCTOR_ITERATIONS; ++pass) {
-        struct pte_tsd_assoc *work;
-        int error = pte_key_lock();
+    for (pass = 1U; pass <= (unsigned int)PTE_PTHREAD_DESTRUCTOR_ITERATIONS;
+         ++pass) {
+        struct pte_tsd_assoc *assoc = record->tsd;
+        int called = 0;
 
-        if (error != 0)
-            break;
-        work = pte_tsd_collect_pass(record);
-        pte_key_unlock();
-        if (work == NULL)
-            break;
-        while (work != NULL) {
-            struct pte_tsd_assoc *assoc = work;
-            void (*destructor)(void *) = assoc->pending_destructor;
-            void *value = assoc->value;
+        while (assoc != NULL) {
+            void (*destructor)(void *) =
+                assoc->pass == pass ? NULL : pte_tsd_destructor(assoc);
 
-            work = assoc->next;
-            free(assoc);
-            destructor(value);
+            if (destructor != NULL) {
+                void *value = assoc->value;
+
+                assoc->value = NULL;
+                assoc->pass = pass;
+                called = 1;
+                destructor(value);
+            }
+            assoc = assoc->next;
         }
+        if (called == 0)
+            break;
     }
     pte_tsd_discard(record);
 }

@@ -1,0 +1,854 @@
+{
+ "bytecode:pthread_attr_setscope/5-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors found no invalid value to test."
+ },
+ "bytecode:pthread_cancel/3-1": {
+  "category": "not-provided",
+  "reason": "Changes the scheduling policy to SCHED_FIFO and asks for asynchronous cancellation. Both are refused."
+ },
+ "bytecode:pthread_cond_broadcast/1-2": {
+  "category": "upstream-test-defect",
+  "reason": "Calls a fork helper without declaring it, so it does not compile here. The LTP copy of the test runs."
+ },
+ "bytecode:pthread_cond_broadcast/2-3": {
+  "category": "upstream-test-defect",
+  "reason": "Calls a fork helper without declaring it, so it does not compile here. The LTP copy of the test runs."
+ },
+ "bytecode:pthread_cond_destroy/2-1": {
+  "category": "upstream-test-defect",
+  "reason": "Calls a fork helper without declaring it, so it does not compile here. The LTP copy of the test runs."
+ },
+ "bytecode:pthread_cond_init/1-2": {
+  "category": "host-limitation",
+  "reason": "Has to change the system clock, which the container does not allow."
+ },
+ "bytecode:pthread_cond_init/1-3": {
+  "category": "unsupported-on-vita",
+  "reason": "Uses one object from two processes, through shared memory. A Vita title has one process only."
+ },
+ "bytecode:pthread_cond_init/2-2": {
+  "category": "host-limitation",
+  "reason": "Has to change the system clock, which the container does not allow."
+ },
+ "bytecode:pthread_cond_init/4-2": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "bytecode:pthread_cond_signal/1-1": {
+  "category": "upstream-test-defect",
+  "reason": "Uses an undeclared variable in code that the authors changed for WASI, so it does not compile on other systems."
+ },
+ "bytecode:pthread_cond_signal/1-2": {
+  "category": "upstream-test-defect",
+  "reason": "Calls a fork helper without declaring it, so it does not compile here. The LTP copy of the test runs."
+ },
+ "bytecode:pthread_cond_signal/2-1": {
+  "category": "upstream-test-defect",
+  "reason": "Uses an undeclared variable in code that the authors changed for WASI, so it does not compile on other systems."
+ },
+ "bytecode:pthread_cond_signal/4-1": {
+  "category": "upstream-test-defect",
+  "reason": "Uses an undeclared variable in code that the authors changed for WASI, so it does not compile on other systems."
+ },
+ "bytecode:pthread_cond_timedwait/2-2": {
+  "category": "upstream-test-defect",
+  "reason": "Lets pthread_join write a pointer into an int, which overwrites the stack on a 64-bit host."
+ },
+ "bytecode:pthread_cond_wait/1-1": {
+  "category": "upstream-test-defect",
+  "reason": "Uses an undeclared variable in code that the authors changed for WASI, so it does not compile on other systems."
+ },
+ "bytecode:pthread_cond_wait/2-1": {
+  "category": "upstream-test-defect",
+  "reason": "Uses an undeclared variable in code that the authors changed for WASI, so it does not compile on other systems."
+ },
+ "bytecode:pthread_cond_wait/2-2": {
+  "category": "upstream-test-defect",
+  "reason": "Calls a fork helper without declaring it, so it does not compile here. The LTP copy of the test runs."
+ },
+ "bytecode:pthread_create/8-2": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "bytecode:pthread_detach/2-1": {
+  "category": "upstream-test-defect",
+  "reason": "Uses an undeclared variable in code that the authors changed for WASI, so it does not compile on other systems."
+ },
+ "bytecode:pthread_join/1-2": {
+  "category": "upstream-test-defect",
+  "reason": "Uses an undeclared variable in code that the authors changed for WASI, so it does not compile on other systems."
+ },
+ "bytecode:pthread_join/4-1": {
+  "category": "upstream-test-defect",
+  "reason": "Uses an undeclared variable in code that the authors changed for WASI, so it does not compile on other systems."
+ },
+ "bytecode:pthread_join/6-3": {
+  "category": "upstream-test-defect",
+  "reason": "Uses an undeclared variable in code that the authors changed for WASI, so it does not compile on other systems."
+ },
+ "bytecode:pthread_mutex_init/5-3": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "bytecode:pthread_mutex_trylock/1-2": {
+  "category": "upstream-test-defect",
+  "reason": "Calls a fork helper without declaring it, so it does not compile here. The LTP copy of the test runs."
+ },
+ "bytecode:pthread_mutex_trylock/2-1": {
+  "category": "upstream-test-defect",
+  "reason": "Calls a fork helper without declaring it, so it does not compile here. The LTP copy of the test runs."
+ },
+ "bytecode:pthread_mutex_trylock/4-2": {
+  "category": "upstream-test-defect",
+  "reason": "Calls a fork helper without declaring it, so it does not compile here. The LTP copy of the test runs."
+ },
+ "bytecode:pthread_once/3-1": {
+  "category": "upstream-test-defect",
+  "reason": "Assigns PTHREAD_ONCE_INIT to a variable. POSIX defines it only as an initializer, and VitaSDK's is a list in braces."
+ },
+ "bytecode:pthread_once/6-1": {
+  "category": "upstream-test-defect",
+  "reason": "Assigns PTHREAD_ONCE_INIT to a variable. POSIX defines it only as an initializer, and VitaSDK's is a list in braces."
+ },
+ "bytecode:sem_unlink/5-1": {
+  "category": "upstream-test-defect",
+  "reason": "Has a syntax error, so it compiles nowhere."
+ },
+ "ltp:pthread_cancel/3-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Cancels a thread that sleeps in nanosleep. That is not a cancellation point here, because newlib keeps it in one object with clock_gettime, and a thread cannot be canceled in between either."
+ },
+ "ltp:pthread_create/1-6": {
+  "category": "not-provided",
+  "reason": "Needs a second scheduling policy that differs from the first. Only SCHED_OTHER is accepted, as in VitaSDK's library."
+ },
+ "ltp:pthread_mutexattr_setpshared/3-1": {
+  "category": "upstream-test-defect",
+  "reason": "Passes an attribute object that was never initialized, so the result depends on what the stack held before."
+ },
+ "ltp:pthread_rwlock_rdlock/2-1": {
+  "category": "not-provided",
+  "reason": "Uses pthread_rwlockattr_setkind_np, a GNU extension."
+ },
+ "ltp:pthread_rwlock_rdlock/2-2": {
+  "category": "not-provided",
+  "reason": "Uses pthread_rwlockattr_setkind_np, a GNU extension."
+ },
+ "ltp:pthread_rwlock_unlock/4-1": {
+  "category": "test-assumption",
+  "reason": "The test itself reports that the behavior is undefined on this system."
+ },
+ "ltp:pthread_rwlock_unlock/4-2": {
+  "category": "test-assumption",
+  "reason": "The test itself reports that the behavior is undefined on this system."
+ },
+ "ltp:sem_timedwait/2-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Uses one object from two processes, through shared memory. A Vita title has one process only."
+ },
+ "pthread_atfork/1-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Creates another process with fork. Vita user code cannot do that."
+ },
+ "pthread_atfork/1-2": {
+  "category": "unsupported-on-vita",
+  "reason": "Creates another process with fork. Vita user code cannot do that."
+ },
+ "pthread_atfork/2-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Creates another process with fork. Vita user code cannot do that."
+ },
+ "pthread_atfork/2-2": {
+  "category": "unsupported-on-vita",
+  "reason": "Creates another process with fork. Vita user code cannot do that."
+ },
+ "pthread_atfork/3-2": {
+  "category": "unsupported-on-vita",
+  "reason": "Creates another process with fork. Vita user code cannot do that."
+ },
+ "pthread_atfork/3-3": {
+  "category": "proves-nothing",
+  "reason": "Only checks that a function never returns EINTR; this one always returns ENOSYS."
+ },
+ "pthread_atfork/4-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Creates another process with fork. Vita user code cannot do that."
+ },
+ "pthread_attr_getschedpolicy/2-1": {
+  "category": "not-provided",
+  "reason": "Needs a second scheduling policy that differs from the first. Only SCHED_OTHER is accepted, as in VitaSDK's library."
+ },
+ "pthread_attr_setinheritsched/2-1": {
+  "category": "not-provided",
+  "reason": "Needs a second scheduling policy that differs from the first. Only SCHED_OTHER is accepted, as in VitaSDK's library."
+ },
+ "pthread_attr_setinheritsched/2-2": {
+  "category": "test-assumption",
+  "reason": "Uses priorities such as 1, which are valid on Linux. They range from 128 to 191 here, as in VitaSDK's library."
+ },
+ "pthread_attr_setinheritsched/2-3": {
+  "category": "test-assumption",
+  "reason": "Uses priorities such as 1, which are valid on Linux. They range from 128 to 191 here, as in VitaSDK's library."
+ },
+ "pthread_attr_setinheritsched/2-4": {
+  "category": "test-assumption",
+  "reason": "Uses priorities such as 1, which are valid on Linux. They range from 128 to 191 here, as in VitaSDK's library."
+ },
+ "pthread_attr_setschedparam/1-3": {
+  "category": "test-assumption",
+  "reason": "Uses priorities such as 1, which are valid on Linux. They range from 128 to 191 here, as in VitaSDK's library."
+ },
+ "pthread_attr_setschedparam/1-4": {
+  "category": "test-assumption",
+  "reason": "Uses priorities such as 1, which are valid on Linux. They range from 128 to 191 here, as in VitaSDK's library."
+ },
+ "pthread_attr_setschedpolicy/1-2": {
+  "category": "test-assumption",
+  "reason": "Uses priorities such as 1, which are valid on Linux. They range from 128 to 191 here, as in VitaSDK's library."
+ },
+ "pthread_attr_setschedpolicy/1-3": {
+  "category": "test-assumption",
+  "reason": "Uses priorities such as 1, which are valid on Linux. They range from 128 to 191 here, as in VitaSDK's library."
+ },
+ "pthread_attr_setschedpolicy/2-1": {
+  "category": "test-assumption",
+  "reason": "Uses priorities such as 1, which are valid on Linux. They range from 128 to 191 here, as in VitaSDK's library."
+ },
+ "pthread_attr_setschedpolicy/speculative/5-1": {
+  "category": "test-assumption",
+  "reason": "Uses priorities such as 1, which are valid on Linux. They range from 128 to 191 here, as in VitaSDK's library."
+ },
+ "pthread_barrier_wait/2-1": {
+  "category": "upstream-test-defect",
+  "reason": "Five threads increment a plain counter at the same time. When an increment gets lost, the test blames the barrier.",
+  "varies": true
+ },
+ "pthread_barrier_wait/3-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "pthread_barrier_wait/3-2": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "pthread_barrierattr_getpshared/2-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Uses one object from two processes, through shared memory. A Vita title has one process only."
+ },
+ "pthread_cancel/5-2": {
+  "category": "unsupported-on-vita",
+  "reason": "Fires signals at all threads all the time, and its handler calls sem_post. Here that can interrupt sem_post itself, so the test hangs in some runs. The Vita has no signals that interrupt a thread.",
+  "varies": true
+ },
+ "pthread_cond_broadcast/4-2": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "pthread_cond_destroy/2-1": {
+  "category": "upstream-test-defect",
+  "reason": "Both of its assertions hold. Its cleanup then destroys a condition variable that it has already destroyed and overwritten with zeros."
+ },
+ "pthread_cond_signal/4-2": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "pthread_cond_timedwait/4-3": {
+  "category": "unsupported-on-vita",
+  "reason": "Fires signals at all threads all the time, and its handler calls sem_post. Here that can interrupt sem_post itself, so the test hangs in some runs. The Vita has no signals that interrupt a thread.",
+  "varies": true
+ },
+ "pthread_cond_wait/4-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "pthread_condattr_setclock/1-3": {
+  "category": "not-provided",
+  "reason": "Needs a clock for the CPU time of one thread. VitaSDK's library does not have this function either."
+ },
+ "pthread_create/1-5": {
+  "category": "host-limitation",
+  "reason": "Fills a stack of 32 KiB to see it overflow. Threads of the 64-bit host have at least 128 KiB, so nothing overflows."
+ },
+ "pthread_create/11-1": {
+  "category": "not-provided",
+  "reason": "Needs a clock for the CPU time of one thread. VitaSDK's library does not have this function either."
+ },
+ "pthread_create/14-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Fires signals at all threads all the time, and its handler calls sem_post. Here that can interrupt sem_post itself, so the test hangs in some runs. The Vita has no signals that interrupt a thread.",
+  "varies": true
+ },
+ "pthread_create/3-2": {
+  "category": "host-limitation",
+  "reason": "Fills a stack of 32 KiB to see it overflow. Threads of the 64-bit host have at least 128 KiB, so nothing overflows."
+ },
+ "pthread_create/8-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "pthread_detach/4-3": {
+  "category": "unsupported-on-vita",
+  "reason": "Fires signals at all threads all the time, and its handler calls sem_post. Here that can interrupt sem_post itself, so the test hangs in some runs. The Vita has no signals that interrupt a thread.",
+  "varies": true
+ },
+ "pthread_equal/2-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Fires signals at all threads all the time, and its handler calls sem_post. Here that can interrupt sem_post itself, so the test hangs in some runs. The Vita has no signals that interrupt a thread.",
+  "varies": true
+ },
+ "pthread_getcpuclockid/1-1": {
+  "category": "not-provided",
+  "reason": "Needs a clock for the CPU time of one thread. VitaSDK's library does not have this function either."
+ },
+ "pthread_getcpuclockid/speculative/3-1": {
+  "category": "not-provided",
+  "reason": "Needs a clock for the CPU time of one thread. VitaSDK's library does not have this function either."
+ },
+ "pthread_getschedparam/4-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Fires signals at all threads all the time, and its handler calls sem_post. Here that can interrupt sem_post itself, so the test hangs in some runs. The Vita has no signals that interrupt a thread.",
+  "varies": true
+ },
+ "pthread_join/6-3": {
+  "category": "unsupported-on-vita",
+  "reason": "Fires signals at all threads all the time, and its handler calls sem_post. Here that can interrupt sem_post itself, so the test hangs in some runs. The Vita has no signals that interrupt a thread.",
+  "varies": true
+ },
+ "pthread_kill/1-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "pthread_kill/1-2": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "pthread_kill/8-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "pthread_mutex_getprioceiling/1-1": {
+  "category": "not-provided",
+  "reason": "Needs priority inheritance or priority ceilings for mutexes. VitaSDK's library does not have these functions either."
+ },
+ "pthread_mutex_getprioceiling/3-1": {
+  "category": "not-provided",
+  "reason": "Needs priority inheritance or priority ceilings for mutexes. VitaSDK's library does not have these functions either."
+ },
+ "pthread_mutex_getprioceiling/3-2": {
+  "category": "not-provided",
+  "reason": "Needs priority inheritance or priority ceilings for mutexes. VitaSDK's library does not have these functions either."
+ },
+ "pthread_mutex_getprioceiling/3-3": {
+  "category": "not-provided",
+  "reason": "Needs priority inheritance or priority ceilings for mutexes. VitaSDK's library does not have these functions either."
+ },
+ "pthread_mutex_init/1-2": {
+  "category": "unsupported-on-vita",
+  "reason": "Cancels a thread that never reaches a cancellation point. Vita user code cannot interrupt or redirect a running thread."
+ },
+ "pthread_mutex_init/3-2": {
+  "category": "unsupported-on-vita",
+  "reason": "Cancels a thread that never reaches a cancellation point. Vita user code cannot interrupt or redirect a running thread."
+ },
+ "pthread_mutex_init/speculative/5-2": {
+  "category": "test-assumption",
+  "reason": "The test itself reports that the behavior is undefined on this system."
+ },
+ "pthread_mutex_lock/3-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "pthread_mutex_lock/5-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "pthread_mutex_setprioceiling/1-1": {
+  "category": "not-provided",
+  "reason": "Needs priority inheritance or priority ceilings for mutexes. VitaSDK's library does not have these functions either."
+ },
+ "pthread_mutex_trylock/4-3": {
+  "category": "unsupported-on-vita",
+  "reason": "Fires signals at all threads all the time, and its handler calls sem_post. Here that can interrupt sem_post itself, so the test hangs in some runs. The Vita has no signals that interrupt a thread.",
+  "varies": true
+ },
+ "pthread_mutexattr_getprioceiling/1-1": {
+  "category": "not-provided",
+  "reason": "Needs priority inheritance or priority ceilings for mutexes. VitaSDK's library does not have these functions either."
+ },
+ "pthread_mutexattr_getprioceiling/1-2": {
+  "category": "not-provided",
+  "reason": "Needs priority inheritance or priority ceilings for mutexes. VitaSDK's library does not have these functions either."
+ },
+ "pthread_mutexattr_getprioceiling/3-1": {
+  "category": "not-provided",
+  "reason": "Needs priority inheritance or priority ceilings for mutexes. VitaSDK's library does not have these functions either."
+ },
+ "pthread_mutexattr_getprotocol/1-1": {
+  "category": "not-provided",
+  "reason": "Needs priority inheritance or priority ceilings for mutexes. VitaSDK's library does not have these functions either."
+ },
+ "pthread_mutexattr_getprotocol/1-2": {
+  "category": "not-provided",
+  "reason": "Needs priority inheritance or priority ceilings for mutexes. VitaSDK's library does not have these functions either."
+ },
+ "pthread_mutexattr_setprioceiling/1-1": {
+  "category": "not-provided",
+  "reason": "Needs priority inheritance or priority ceilings for mutexes. VitaSDK's library does not have these functions either."
+ },
+ "pthread_mutexattr_setprioceiling/3-1": {
+  "category": "not-provided",
+  "reason": "Needs priority inheritance or priority ceilings for mutexes. VitaSDK's library does not have these functions either."
+ },
+ "pthread_mutexattr_setprioceiling/3-2": {
+  "category": "not-provided",
+  "reason": "Needs priority inheritance or priority ceilings for mutexes. VitaSDK's library does not have these functions either."
+ },
+ "pthread_mutexattr_setprotocol/1-1": {
+  "category": "not-provided",
+  "reason": "Needs priority inheritance or priority ceilings for mutexes. VitaSDK's library does not have these functions either."
+ },
+ "pthread_mutexattr_setprotocol/3-1": {
+  "category": "not-provided",
+  "reason": "Needs priority inheritance or priority ceilings for mutexes. VitaSDK's library does not have these functions either."
+ },
+ "pthread_mutexattr_setprotocol/3-2": {
+  "category": "not-provided",
+  "reason": "Needs priority inheritance or priority ceilings for mutexes. VitaSDK's library does not have these functions either."
+ },
+ "pthread_once/6-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Fires signals at all threads all the time, and its handler calls sem_post. Here that can interrupt sem_post itself, so the test hangs in some runs. The Vita has no signals that interrupt a thread.",
+  "varies": true
+ },
+ "pthread_rwlock_rdlock/2-3": {
+  "category": "not-provided",
+  "reason": "Needs the lock to look at the scheduling priorities of waiting threads. POSIX requires that only for SCHED_FIFO and SCHED_RR."
+ },
+ "pthread_rwlock_rdlock/4-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "pthread_rwlock_timedrdlock/6-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "pthread_rwlock_timedrdlock/6-2": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "pthread_rwlock_timedwrlock/6-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "pthread_rwlock_timedwrlock/6-2": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "pthread_rwlock_trywrlock/speculative/3-1": {
+  "category": "test-assumption",
+  "reason": "Its cleanup unlocks a lock that it failed to take, and expects that to succeed."
+ },
+ "pthread_rwlock_wrlock/2-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "pthread_rwlockattr_getpshared/2-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Uses one object from two processes, through shared memory. A Vita title has one process only."
+ },
+ "pthread_setcanceltype/1-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Cancels a thread that never reaches a cancellation point. Vita user code cannot interrupt or redirect a running thread."
+ },
+ "pthread_setschedparam/5-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Fires signals at all threads all the time, and its handler calls sem_post. Here that can interrupt sem_post itself, so the test hangs in some runs. The Vita has no signals that interrupt a thread.",
+  "varies": true
+ },
+ "pthread_sigmask/18-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Fires signals at all threads all the time, and its handler calls sem_post. Here that can interrupt sem_post itself, so the test hangs in some runs. The Vita has no signals that interrupt a thread.",
+  "varies": true
+ },
+ "pthread_sigmask/4-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a blocked signal to stay pending. newlib's raise() calls the handler at once, without looking at a mask."
+ },
+ "pthread_sigmask/5-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a blocked signal to stay pending. newlib's raise() calls the handler at once, without looking at a mask."
+ },
+ "pthread_sigmask/6-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a blocked signal to stay pending. newlib's raise() calls the handler at once, without looking at a mask."
+ },
+ "pthread_sigmask/9-1": {
+  "category": "proves-nothing",
+  "reason": "Passes because the host delivers the signal by itself; the library plays no part in it."
+ },
+ "pthread_spin_lock/1-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "sched_get_priority_max/1-3": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs the sporadic server policy, which the test itself reports as missing."
+ },
+ "sched_get_priority_min/1-3": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs the sporadic server policy, which the test itself reports as missing."
+ },
+ "sched_getparam/1-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_getparam/2-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_getparam/3-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_getparam/4-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_getparam/6-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_getparam/speculative/7-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_getscheduler/2-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors mark it as not tested."
+ },
+ "sched_getscheduler/7-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs users with different permissions. The Vita has none."
+ },
+ "sched_rr_get_interval/1-1": {
+  "category": "not-provided",
+  "reason": "Asks for the time slice of round-robin scheduling. The kernel has no time slices."
+ },
+ "sched_rr_get_interval/2-1": {
+  "category": "not-provided",
+  "reason": "Asks for the time slice of round-robin scheduling. The kernel has no time slices."
+ },
+ "sched_rr_get_interval/3-1": {
+  "category": "not-provided",
+  "reason": "Asks for the time slice of round-robin scheduling. The kernel has no time slices."
+ },
+ "sched_rr_get_interval/speculative/5-1": {
+  "category": "not-provided",
+  "reason": "Asks for the time slice of round-robin scheduling. The kernel has no time slices."
+ },
+ "sched_setparam/1-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setparam/10-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setparam/12-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors mark it as not tested."
+ },
+ "sched_setparam/13-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors mark it as not tested."
+ },
+ "sched_setparam/14-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors mark it as not tested."
+ },
+ "sched_setparam/15-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs the sporadic server policy, which the test itself reports as missing."
+ },
+ "sched_setparam/16-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs the sporadic server policy, which the test itself reports as missing."
+ },
+ "sched_setparam/17-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors mark it as not tested."
+ },
+ "sched_setparam/18-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors mark it as not tested."
+ },
+ "sched_setparam/19-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors mark it as not tested."
+ },
+ "sched_setparam/2-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setparam/2-2": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setparam/20-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setparam/21-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setparam/21-2": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setparam/22-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setparam/23-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setparam/23-2": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs the sporadic server policy, which the test itself reports as missing."
+ },
+ "sched_setparam/23-3": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs the sporadic server policy, which the test itself reports as missing."
+ },
+ "sched_setparam/23-4": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs the sporadic server policy, which the test itself reports as missing."
+ },
+ "sched_setparam/23-5": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs the sporadic server policy, which the test itself reports as missing."
+ },
+ "sched_setparam/23-6": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setparam/23-7": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setparam/25-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setparam/25-2": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs the sporadic server policy, which the test itself reports as missing."
+ },
+ "sched_setparam/25-3": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs the sporadic server policy, which the test itself reports as missing."
+ },
+ "sched_setparam/25-4": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs the sporadic server policy, which the test itself reports as missing."
+ },
+ "sched_setparam/26-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setparam/27-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setparam/3-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors mark it as not tested."
+ },
+ "sched_setparam/5-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setparam/6-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors mark it as not tested."
+ },
+ "sched_setparam/7-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors mark it as not tested."
+ },
+ "sched_setparam/8-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors mark it as not tested."
+ },
+ "sched_setparam/9-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setscheduler/1-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setscheduler/10-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors mark it as not tested."
+ },
+ "sched_setscheduler/11-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors mark it as not tested."
+ },
+ "sched_setscheduler/12-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors mark it as not tested."
+ },
+ "sched_setscheduler/13-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors mark it as not tested."
+ },
+ "sched_setscheduler/14-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors mark it as not tested."
+ },
+ "sched_setscheduler/15-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setscheduler/15-2": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setscheduler/16-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setscheduler/17-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setscheduler/17-2": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs the sporadic server policy, which the test itself reports as missing."
+ },
+ "sched_setscheduler/17-3": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs the sporadic server policy, which the test itself reports as missing."
+ },
+ "sched_setscheduler/17-4": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs the sporadic server policy, which the test itself reports as missing."
+ },
+ "sched_setscheduler/17-5": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setscheduler/17-6": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setscheduler/17-7": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setscheduler/19-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setscheduler/19-2": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs the sporadic server policy, which the test itself reports as missing."
+ },
+ "sched_setscheduler/19-3": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs the sporadic server policy, which the test itself reports as missing."
+ },
+ "sched_setscheduler/19-4": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs the sporadic server policy, which the test itself reports as missing."
+ },
+ "sched_setscheduler/19-5": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setscheduler/2-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors mark it as not tested."
+ },
+ "sched_setscheduler/20-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setscheduler/21-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setscheduler/22-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setscheduler/22-2": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setscheduler/4-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sched_setscheduler/5-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors mark it as not tested."
+ },
+ "sched_setscheduler/6-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors mark it as not tested."
+ },
+ "sched_setscheduler/7-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors mark it as not tested."
+ },
+ "sched_setscheduler/9-1": {
+  "category": "upstream-test-defect",
+  "reason": "Contains no check: the authors mark it as not tested."
+ },
+ "sched_yield/1-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sem_init/3-2": {
+  "category": "unsupported-on-vita",
+  "reason": "Uses one object from two processes, through shared memory. A Vita title has one process only."
+ },
+ "sem_init/3-3": {
+  "category": "unsupported-on-vita",
+  "reason": "Uses one object from two processes, through shared memory. A Vita title has one process only."
+ },
+ "sem_init/7-1": {
+  "category": "test-assumption",
+  "reason": "Only applies to systems that limit the number of semaphores."
+ },
+ "sem_open/3-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs users with different permissions. The Vita has none."
+ },
+ "sem_post/8-1": {
+  "category": "not-provided",
+  "reason": "Sets or reads the scheduling of a whole process. The Vita schedules threads only. VitaSDK has no sched_getparam or sched_setparam, and its sched_setscheduler takes other arguments."
+ },
+ "sem_timedwait/9-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs a signal to interrupt a running thread or to be sent to another one. The Vita has no such signals."
+ },
+ "sem_unlink/2-2": {
+  "category": "unsupported-on-vita",
+  "reason": "Creates another process with fork. Vita user code cannot do that."
+ },
+ "sem_unlink/3-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Needs users with different permissions. The Vita has none."
+ },
+ "sem_wait/7-1": {
+  "category": "unsupported-on-vita",
+  "reason": "Creates another process with fork. Vita user code cannot do that."
+ }
+}

@@ -108,14 +108,17 @@ The non-stress suites cover:
 
 ## Independent conformance-oriented coverage
 
-The project also runs two pinned Open POSIX pthread inventories without editing
-their semantic assertions. The harness redirects their public calls to a
+The project also runs two pinned Open POSIX inventories without editing their
+semantic assertions. The harness redirects their public calls to a
 prefixed production build, prevents unsupported APIs from falling through to
-the host libc, and emits per-test JSON classifications. The final inventories
-contained 388 LTP tests and 394 Bytecode-fork tests, with zero unclassified
-results. A 34-test portable subset passes in Vita3K and on the physical devkit.
-See `conformance.md` and `conformance-results.json` for revisions, category
+the host libc, and emits per-test JSON classifications. The inventories contain
+527 LTP tests and 557 Bytecode-fork tests, with zero unclassified results. With an
+earlier version, a 34-test portable subset passed in Vita3K and on the physical
+devkit. See `conformance.md` and `conformance-results.json` for revisions, category
 counts, discovered defects, source hashes, and runtime evidence.
+
+`comparison.md` shows the results of all external suites with this library next to
+those with VitaSDK's, from Vita builds that run in an emulator.
 
 ## Vita backend and device runner
 
@@ -148,6 +151,18 @@ script, mounts the checkout at `/workspace`, and creates a fresh Release build
 under `build/official-vitasdk`. `PTE_VITASDK_IMAGE` can override the image when
 testing a newer official snapshot intentionally.
 
+It ends with `tools/vita/check-links.sh`, which compares the exported functions
+with those of VitaSDK's library and checks that a plain `-lpthread` leaves out
+nothing that libstdc++ or libgcc refers to. It also links programs that name the
+library twice, as a plain `-lpthread` and as a whole, and one that brings its own
+versions of two functions. Finally it checks that newlib cannot silently replace
+a function of the library that has the same name, as it did with `nanosleep`.
+
+`tools/vita/check-package.sh` then builds small projects against the installed
+files. Those that ask for the library, through `find_package`, `add_subdirectory`
+or `pkg-config`, must get all of it and nothing of VitaSDK's. One that does not
+ask must get VitaSDK's.
+
 The expected outputs are `libpthread.a`, `vita-pthread-tests.self`, and
 `vita-pthread-tests.vpk`. The device runner uses a direct-SCE watchdog outside
 the pthread implementation and prints a monotonically numbered phase before
@@ -163,7 +178,16 @@ each high-risk group:
 The watchdog terminates with the active phase if a softlock occurs. Passing the
 host or stub matrix is not a substitute for executing the SELF on hardware.
 
+## Hardening suites
+
+`docs/hardening.md` describes the console-only hardening title, the additional
+upstream suites, and how to run both on a retail console.
+
 ## Recorded evidence
+
+The results in this section predate the changes described in `hardening.md`,
+which rewrote mutexes, rwlocks, spinlocks, and TSD. The host matrix was repeated
+afterwards; the Vita3K and devkit runs were not.
 
 The final clean host verification on 2026-11-11 used AppleClang 21.0.0 and
 fresh build directories:

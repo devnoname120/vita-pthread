@@ -95,12 +95,7 @@ static int wait_for_write_waiters(pte_pthread_rwlock_t *rwlock,
     int attempt;
 
     for (attempt = 0; attempt < WAIT_LIMIT; ++attempt) {
-        struct pte_os_rwlock_info info;
-
-        if (rwlock != NULL && *rwlock != NULL &&
-            (intptr_t)*rwlock != -1 &&
-            pte_os_rwlock_get_info((*rwlock)->native, &info) == PTE_OS_OK &&
-            info.write_waiters == expected)
+        if (pte_lot_waiter_count(rwlock) == expected)
             return 0;
         if (pte_os_yield() != PTE_OS_OK)
             return EIO;
@@ -285,23 +280,25 @@ static int rwlock_attributes_and_initialization(void)
     int pshared = -1;
 
     PTE_EXPECT_EQ(pte_runtime_ensure(), 0);
-    PTE_EXPECT_TRUE(pte_os_thread_current() >= 0);
+    PTE_EXPECT_TRUE(PTE_API(pthread_self)() != 0U);
     objects_before = pte_host_object_count();
     PTE_EXPECT_EQ(PTE_API(pthread_rwlockattr_init)(&attr), 0);
     PTE_EXPECT_EQ(PTE_API(pthread_rwlockattr_getpshared)(&attr, &pshared), 0);
     PTE_EXPECT_EQ(pshared, PTE_PTHREAD_PROCESS_PRIVATE);
     PTE_EXPECT_EQ(PTE_API(pthread_rwlockattr_setpshared)(
                       &attr, PTE_PTHREAD_PROCESS_SHARED),
-                  ENOTSUP);
+                  0);
+    PTE_EXPECT_EQ(PTE_API(pthread_rwlockattr_getpshared)(&attr, &pshared), 0);
+    PTE_EXPECT_EQ(pshared, PTE_PTHREAD_PROCESS_SHARED);
     PTE_EXPECT_EQ(PTE_API(pthread_rwlockattr_setpshared)(&attr, 42), EINVAL);
     PTE_EXPECT_EQ(PTE_API(pthread_rwlock_init)(&explicit_lock, &attr), 0);
-    PTE_EXPECT_EQ(pte_host_object_count(), objects_before + 2U);
+    PTE_EXPECT_EQ(pte_host_object_count(), objects_before);
     PTE_EXPECT_EQ(PTE_API(pthread_rwlock_destroy)(&explicit_lock), 0);
     PTE_EXPECT_TRUE(explicit_lock == NULL);
     PTE_EXPECT_EQ(pte_host_object_count(), objects_before);
 
     PTE_EXPECT_EQ(PTE_API(pthread_rwlock_rdlock)(&static_lock), 0);
-    PTE_EXPECT_EQ(pte_host_object_count(), objects_before + 2U);
+    PTE_EXPECT_EQ(pte_host_object_count(), objects_before);
     PTE_EXPECT_EQ(PTE_API(pthread_rwlock_unlock)(&static_lock), 0);
     PTE_EXPECT_EQ(PTE_API(pthread_rwlock_destroy)(&static_lock), 0);
     PTE_EXPECT_TRUE(static_lock == NULL);
@@ -421,8 +418,9 @@ static int rwlock_timed_and_ownership_errors(void)
                       &thread, NULL, rw_worker, &probe),
                   0);
     PTE_EXPECT_EQ(PTE_API(pthread_join)(thread, NULL), 0);
-    PTE_EXPECT_EQ(probe.result, EPERM);
-    PTE_EXPECT_EQ(PTE_API(pthread_rwlock_unlock)(&rwlock), 0);
+    /* Another thread can end the write lock. */
+    PTE_EXPECT_EQ(probe.result, 0);
+    PTE_EXPECT_EQ(PTE_API(pthread_rwlock_unlock)(&rwlock), EPERM);
 
     PTE_EXPECT_EQ(PTE_API(pthread_rwlock_rdlock)(&rwlock), 0);
     PTE_EXPECT_EQ(PTE_API(pthread_rwlock_wrlock)(&rwlock), EDEADLK);
@@ -573,8 +571,8 @@ static int spin_initialization_ownership_and_yield(void)
 
     PTE_EXPECT_EQ(PTE_API(pthread_spin_init)(
                       &spin, PTE_PTHREAD_PROCESS_SHARED),
-                  ENOTSUP);
-    PTE_EXPECT_TRUE(spin == NULL);
+                  0);
+    PTE_EXPECT_EQ(PTE_API(pthread_spin_destroy)(&spin), 0);
     PTE_EXPECT_EQ(PTE_API(pthread_spin_init)(&spin, 42), EINVAL);
     PTE_EXPECT_EQ(PTE_API(pthread_spin_init)(
                       &spin, PTE_PTHREAD_PROCESS_PRIVATE),
@@ -594,7 +592,8 @@ static int spin_initialization_ownership_and_yield(void)
                       &thread, NULL, spin_worker, &probe),
                   0);
     PTE_EXPECT_EQ(PTE_API(pthread_join)(thread, NULL), 0);
-    PTE_EXPECT_EQ(probe.result, EPERM);
+    PTE_EXPECT_EQ(probe.result, 0);
+    PTE_EXPECT_TRUE(spin == PTE_PTHREAD_SPINLOCK_INITIALIZER);
     PTE_EXPECT_EQ(PTE_API(pthread_spin_unlock)(&spin), 0);
     PTE_EXPECT_EQ(PTE_API(pthread_spin_destroy)(&spin), 0);
     PTE_EXPECT_TRUE(spin == NULL);
@@ -620,9 +619,11 @@ static int spin_initialization_ownership_and_yield(void)
     PTE_EXPECT_EQ(wait_for_atomic(&probe.ready, 1), 0);
     pte_host_reset_yield_count();
     for (attempt = 0; attempt < WAIT_LIMIT; ++attempt) {
+        const struct timespec pause = {0, 10000L};
+
         if (pte_host_yield_count() != 0U)
             break;
-        (void)pte_os_delay_us(10U);
+        (void)nanosleep(&pause, NULL);
     }
     PTE_EXPECT_TRUE(pte_host_yield_count() != 0U);
     PTE_EXPECT_EQ(PTE_API(pthread_spin_unlock)(&static_spin), 0);

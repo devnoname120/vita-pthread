@@ -28,6 +28,10 @@ int sched_get_priority_min(int policy);
 int sched_get_priority_max(int policy);
 int sched_setscheduler(pid_t pid, int policy);
 int sched_getscheduler(pid_t pid);
+/* For the calling thread: pid is 0 or getpid(). */
+int sched_setaffinity(pid_t pid, size_t cpusetsize, const cpu_set_t *cpuset);
+int sched_getaffinity(pid_t pid, size_t cpusetsize, cpu_set_t *cpuset);
+int __sched_cpucount(const cpu_set_t *set);
 
 #ifdef __cplusplus
 }

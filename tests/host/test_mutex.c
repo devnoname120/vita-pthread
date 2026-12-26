@@ -119,9 +119,10 @@ static int mutex_attributes_validate(void)
     PTE_EXPECT_EQ(value, PTE_PTHREAD_PROCESS_PRIVATE);
     PTE_EXPECT_EQ(PTE_API(pthread_mutexattr_setpshared)(
                       &attr, PTE_PTHREAD_PROCESS_SHARED),
-                  ENOTSUP);
+                  0);
     PTE_EXPECT_EQ(PTE_API(pthread_mutexattr_getpshared)(&attr, &value), 0);
-    PTE_EXPECT_EQ(value, PTE_PTHREAD_PROCESS_PRIVATE);
+    PTE_EXPECT_EQ(value, PTE_PTHREAD_PROCESS_SHARED);
+    PTE_EXPECT_EQ(PTE_API(pthread_mutexattr_setpshared)(&attr, 42), EINVAL);
     PTE_EXPECT_EQ(PTE_API(pthread_mutexattr_destroy)(&attr), 0);
     PTE_EXPECT_TRUE(attr == NULL);
     PTE_EXPECT_EQ(PTE_API(pthread_mutexattr_destroy)(&attr), EINVAL);
@@ -187,9 +188,11 @@ static int mutex_concurrent_static_initialization_and_stress(void)
         PTE_EXPECT_EQ((intptr_t)result, 0);
     }
     PTE_EXPECT_EQ(counter, MUTEX_THREADS * MUTEX_ITERATIONS);
-    PTE_EXPECT_EQ(pte_host_object_count(), objects_before + 1U);
-    PTE_EXPECT_EQ(PTE_API(pthread_mutex_destroy)(&mutex), 0);
+    /* C++ never destroys a std::mutex, so using one must not leave anything
+     * behind even without the destroy call. */
     PTE_EXPECT_EQ(pte_host_object_count(), objects_before);
+    PTE_EXPECT_TRUE(mutex == PTE_PTHREAD_MUTEX_INITIALIZER);
+    PTE_EXPECT_EQ(PTE_API(pthread_mutex_destroy)(&mutex), 0);
     return 0;
 }
 
@@ -215,19 +218,10 @@ static int mutex_ownership_try_timeout_and_destroy(void)
                       &mutex, &invalid_large),
                   EINVAL);
     probe.deadline = realtime_after_us(-INT64_C(1000));
+    /* The owner of a normal mutex waits out its own deadline. */
     PTE_EXPECT_EQ(PTE_API(pthread_mutex_timedlock)(&mutex, &probe.deadline),
-                  EDEADLK);
+                  ETIMEDOUT);
     PTE_EXPECT_EQ(PTE_API(pthread_mutex_destroy)(&mutex), EBUSY);
-    PTE_EXPECT_EQ(PTE_API(pthread_create)(
-                      &thread, NULL, mutex_operation_worker, &probe),
-                  0);
-    PTE_EXPECT_EQ(wait_for_value(&probe.ready, 1), 0);
-    atomic_store_explicit(&probe.go, 1, memory_order_release);
-    PTE_EXPECT_EQ(PTE_API(pthread_join)(thread, NULL), 0);
-    PTE_EXPECT_EQ(probe.result, EPERM);
-
-    atomic_store_explicit(&probe.ready, 0, memory_order_release);
-    atomic_store_explicit(&probe.go, 0, memory_order_release);
     probe.operation = 1;
     probe.result = -1;
     PTE_EXPECT_EQ(PTE_API(pthread_create)(
@@ -272,27 +266,112 @@ static int mutex_condition_wait_helpers_validate_ownership(void)
 {
     pte_pthread_mutexattr_t attr = NULL;
     pte_pthread_mutex_t mutex = NULL;
-    struct pte_mutex *object = NULL;
 
     PTE_EXPECT_EQ(PTE_API(pthread_mutexattr_init)(&attr), 0);
     PTE_EXPECT_EQ(PTE_API(pthread_mutexattr_settype)(
                       &attr, PTE_PTHREAD_MUTEX_RECURSIVE),
                   0);
     PTE_EXPECT_EQ(PTE_API(pthread_mutex_init)(&mutex, &attr), 0);
-    PTE_EXPECT_EQ(pte_mutex_wait_release(&mutex, &object), EPERM);
-    PTE_EXPECT_TRUE(object == NULL);
+    PTE_EXPECT_EQ(pte_mutex_wait_validate(&mutex), EPERM);
     PTE_EXPECT_EQ(PTE_API(pthread_mutex_lock)(&mutex), 0);
     PTE_EXPECT_EQ(PTE_API(pthread_mutex_lock)(&mutex), 0);
-    PTE_EXPECT_EQ(pte_mutex_wait_release(&mutex, &object), EINVAL);
-    PTE_EXPECT_TRUE(object == NULL);
+    PTE_EXPECT_EQ(pte_mutex_wait_validate(&mutex), EINVAL);
     PTE_EXPECT_EQ(PTE_API(pthread_mutex_unlock)(&mutex), 0);
-    PTE_EXPECT_EQ(pte_mutex_wait_release(&mutex, &object), 0);
-    PTE_EXPECT_TRUE(object != NULL);
-    PTE_EXPECT_EQ(pte_mutex_wait_reacquire(object), 0);
-    pte_mutex_release(object);
+    PTE_EXPECT_EQ(pte_mutex_wait_validate(&mutex), 0);
+    PTE_EXPECT_EQ(pte_mutex_wait_unlock(&mutex), 0);
+    PTE_EXPECT_EQ(pte_mutex_wait_validate(&mutex), EPERM);
+    PTE_EXPECT_EQ(pte_mutex_wait_reacquire(&mutex), 0);
     PTE_EXPECT_EQ(PTE_API(pthread_mutex_unlock)(&mutex), 0);
     PTE_EXPECT_EQ(PTE_API(pthread_mutex_destroy)(&mutex), 0);
     PTE_EXPECT_EQ(PTE_API(pthread_mutexattr_destroy)(&attr), 0);
+    return 0;
+}
+
+static int only_checking_mutexes_insist_on_their_owner(void)
+{
+    static const int types[] = {PTE_PTHREAD_MUTEX_NORMAL,
+                                PTE_PTHREAD_MUTEX_RECURSIVE,
+                                PTE_PTHREAD_MUTEX_ERRORCHECK};
+    size_t index;
+
+    for (index = 0; index < sizeof(types) / sizeof(types[0]); ++index) {
+        int normal = types[index] == PTE_PTHREAD_MUTEX_NORMAL;
+        struct mutex_operation_probe probe;
+        pte_pthread_mutexattr_t attr;
+        pte_pthread_mutex_t mutex;
+        pte_pthread_t thread;
+
+        PTE_EXPECT_EQ(PTE_API(pthread_mutexattr_init)(&attr), 0);
+        PTE_EXPECT_EQ(PTE_API(pthread_mutexattr_settype)(&attr, types[index]),
+                      0);
+        PTE_EXPECT_EQ(PTE_API(pthread_mutex_init)(&mutex, &attr), 0);
+        PTE_EXPECT_EQ(PTE_API(pthread_mutexattr_destroy)(&attr), 0);
+        PTE_EXPECT_EQ(PTE_API(pthread_mutex_lock)(&mutex), 0);
+
+        atomic_init(&probe.ready, 0);
+        atomic_init(&probe.go, 1);
+        probe.mutex = &mutex;
+        probe.operation = 0;
+        probe.result = -1;
+        PTE_EXPECT_EQ(PTE_API(pthread_create)(
+                          &thread, NULL, mutex_operation_worker, &probe),
+                      0);
+        PTE_EXPECT_EQ(PTE_API(pthread_join)(thread, NULL), 0);
+        PTE_EXPECT_EQ(probe.result, normal != 0 ? 0 : EPERM);
+        /* Now the normal one is free, which is fine as well. */
+        PTE_EXPECT_EQ(PTE_API(pthread_mutex_unlock)(&mutex), 0);
+        PTE_EXPECT_EQ(PTE_API(pthread_mutex_unlock)(&mutex),
+                      normal != 0 ? 0 : EPERM);
+        PTE_EXPECT_EQ(PTE_API(pthread_mutex_destroy)(&mutex), 0);
+    }
+    return 0;
+}
+
+struct mutex_signal_probe {
+    pte_pthread_mutex_t mutex;
+    atomic_int passed;
+    int result;
+};
+
+/* Locks a mutex that it holds already, to wait for another thread. */
+static void *mutex_signal_waiter(void *value)
+{
+    struct mutex_signal_probe *probe = value;
+    int turn;
+
+    probe->result = PTE_API(pthread_mutex_lock)(&probe->mutex);
+    for (turn = 0; turn < 50 && probe->result == 0; ++turn) {
+        probe->result = PTE_API(pthread_mutex_lock)(&probe->mutex);
+        atomic_fetch_add_explicit(&probe->passed, 1, memory_order_acq_rel);
+    }
+    return NULL;
+}
+
+static int normal_mutex_works_as_a_signal(void)
+{
+    struct mutex_signal_probe probe = {PTE_PTHREAD_MUTEX_INITIALIZER, 0, -1};
+    struct timespec deadline = realtime_after_us(INT64_C(5000));
+    pte_pthread_t thread;
+    int turn;
+
+    PTE_EXPECT_EQ(PTE_API(pthread_create)(
+                      &thread, NULL, mutex_signal_waiter, &probe),
+                  0);
+    for (turn = 0; turn < 50; ++turn) {
+        PTE_EXPECT_EQ(pte_host_wait_for_sleepers(1), 0);
+        PTE_EXPECT_EQ(atomic_load_explicit(&probe.passed,
+                                           memory_order_acquire),
+                      turn);
+        PTE_EXPECT_EQ(PTE_API(pthread_mutex_unlock)(&probe.mutex), 0);
+        PTE_EXPECT_EQ(wait_for_value(&probe.passed, turn + 1), 0);
+    }
+    PTE_EXPECT_EQ(PTE_API(pthread_join)(thread, NULL), 0);
+    PTE_EXPECT_EQ(probe.result, 0);
+    PTE_EXPECT_EQ(PTE_API(pthread_mutex_timedlock)(&probe.mutex, &deadline),
+                  ETIMEDOUT);
+    PTE_EXPECT_EQ(PTE_API(pthread_mutex_unlock)(&probe.mutex), 0);
+    PTE_EXPECT_TRUE(probe.mutex == PTE_PTHREAD_MUTEX_INITIALIZER);
+    PTE_EXPECT_EQ(PTE_API(pthread_mutex_destroy)(&probe.mutex), 0);
     return 0;
 }
 
@@ -311,5 +390,11 @@ int test_mutex_suite(void)
     result = mutex_ownership_try_timeout_and_destroy();
     if (result != 0)
         return result;
-    return mutex_condition_wait_helpers_validate_ownership();
+    result = mutex_condition_wait_helpers_validate_ownership();
+    if (result != 0)
+        return result;
+    result = only_checking_mutexes_insist_on_their_owner();
+    if (result != 0)
+        return result;
+    return normal_mutex_works_as_a_signal();
 }

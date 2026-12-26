@@ -3,28 +3,19 @@
 #include <errno.h>
 #include <setjmp.h>
 
-static int pte_cancel_lock(struct pte_thread *record)
-{
-    int result = pte_os_mutex_lock(record->state_mutex, 1, NULL);
-
-    return result == PTE_OS_OK ? 0 : pte_map_mutex_error(result, 0);
-}
-
-static void pte_cancel_unlock(struct pte_thread *record)
-{
-    (void)pte_os_mutex_unlock(record->state_mutex, 1);
-}
-
+/*
+ * Asked at every cancellation point, always by the thread itself, so it takes
+ * no lock.  pthread_cancel sets the flag before the event bit, so a thread that
+ * misses the flag here is woken from the wait it enters next.
+ */
 int pte_cancel_pending_enabled(struct pte_thread *record)
 {
-    int pending;
-
-    if (record == NULL || pte_cancel_lock(record) != 0)
-        return 0;
-    pending = record->cancel_state == PTE_PTHREAD_CANCEL_ENABLE &&
-              record->cancel_pending != 0;
-    pte_cancel_unlock(record);
-    return pending;
+    return record != NULL &&
+           atomic_load_explicit(&record->cancel_state,
+                                memory_order_relaxed) ==
+               PTE_PTHREAD_CANCEL_ENABLE &&
+           atomic_load_explicit(&record->cancel_pending,
+                                memory_order_acquire) != 0;
 }
 
 void pte_push_cleanup(pte_cleanup_t *cleanup,
@@ -78,11 +69,13 @@ _Noreturn void pte_cancel_deliver(struct pte_thread *record)
         longjmp(record->unwind, 1);
 
     pte_tsd_run_destructors(record);
+    pte_emutls_discard(record);
     atomic_store_explicit(&record->lifecycle, PTE_THREAD_EXITED,
                           memory_order_release);
     pte_os_thread_cache_set(NULL);
     (void)pte_registry_reap_token(record->token);
-    pte_os_thread_exit(0, 0);
+    /* Only SCE functions can wait for this thread, and they get a number. */
+    pte_os_thread_exit((int)(intptr_t)PTE_PTHREAD_CANCELED, 0);
 }
 
 int PTE_API(pthread_cancel)(pte_pthread_t thread)
@@ -92,22 +85,17 @@ int PTE_API(pthread_cancel)(pte_pthread_t thread)
 
     if (result != 0)
         return result;
-    result = pte_cancel_lock(record);
-    if (result != 0) {
-        pte_thread_record_release(record);
-        return result;
-    }
-    record->cancel_pending = 1;
+    atomic_store_explicit(&record->cancel_pending, 1, memory_order_release);
     result = pte_os_event_set(record->park_event, PTE_PARK_CANCEL);
-    pte_cancel_unlock(record);
     pte_thread_record_release(record);
     return result == PTE_OS_OK ? 0 : pte_map_wait_error(result);
 }
 
+/* Only the thread itself reads or changes its cancellation state and type. */
 int PTE_API(pthread_setcancelstate)(int state, int *old_state)
 {
     struct pte_thread *record;
-    int result;
+    int previous;
 
     if (state != PTE_PTHREAD_CANCEL_ENABLE &&
         state != PTE_PTHREAD_CANCEL_DISABLE)
@@ -115,20 +103,16 @@ int PTE_API(pthread_setcancelstate)(int state, int *old_state)
     record = pte_thread_current_record();
     if (record == NULL)
         return EAGAIN;
-    result = pte_cancel_lock(record);
-    if (result != 0)
-        return result;
+    previous = atomic_exchange_explicit(&record->cancel_state, state,
+                                        memory_order_relaxed);
     if (old_state != NULL)
-        *old_state = record->cancel_state;
-    record->cancel_state = state;
-    pte_cancel_unlock(record);
+        *old_state = previous;
     return 0;
 }
 
 int PTE_API(pthread_setcanceltype)(int type, int *old_type)
 {
     struct pte_thread *record;
-    int result;
 
     if (type != PTE_PTHREAD_CANCEL_ASYNCHRONOUS &&
         type != PTE_PTHREAD_CANCEL_DEFERRED)
@@ -136,17 +120,11 @@ int PTE_API(pthread_setcanceltype)(int type, int *old_type)
     record = pte_thread_current_record();
     if (record == NULL)
         return EAGAIN;
-    result = pte_cancel_lock(record);
-    if (result != 0)
-        return result;
     if (old_type != NULL)
         *old_type = record->cancel_type;
-    if (type == PTE_PTHREAD_CANCEL_ASYNCHRONOUS) {
-        pte_cancel_unlock(record);
+    if (type == PTE_PTHREAD_CANCEL_ASYNCHRONOUS)
         return ENOTSUP;
-    }
     record->cancel_type = type;
-    pte_cancel_unlock(record);
     return 0;
 }
 
@@ -160,4 +138,20 @@ void PTE_API(pthread_testcancel)(void)
     deliver = pte_cancel_pending_enabled(record);
     if (deliver != 0)
         pte_cancel_deliver(record);
+}
+
+/*
+ * Sleeps in a way that pthread_cancel can end, for the C library's functions,
+ * which POSIX makes cancellation points.  Returns zero without having slept if
+ * the thread cannot be canceled because no pthread function knows it.
+ */
+int pte_cancel_sleep(uint64_t duration_us)
+{
+    struct timespec interval;
+
+    if (pte_os_thread_cache_get() == NULL)
+        return 0;
+    interval.tv_sec = (time_t)(duration_us / UINT64_C(1000000));
+    interval.tv_nsec = (long)(duration_us % UINT64_C(1000000)) * 1000L;
+    return PTE_API(pthread_delay_np)(&interval) == 0;
 }

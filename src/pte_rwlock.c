@@ -5,32 +5,34 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-static int pte_rwlock_object_lock(void)
-{
-    int result = pte_runtime_ensure();
+/*
+ * Like a mutex, the rwlock lives entirely in its handle:
+ *
+ *   ffffffff  unlocked, which is also PTHREAD_RWLOCK_INITIALIZER
+ *   31..30    01 while locked
+ *   29        threads are parked in the lot of this address
+ *   28        held by one writer; bits 14..0 identify it
+ *   27..0     otherwise, the number of threads that hold it for reading;
+ *             zero if the lock is free but still has waiters
+ *
+ * Each thread remembers its own read holds.  That is what makes a recursive
+ * read lock succeed past a queued writer, and what detects an upgrade or a read
+ * unlock by a thread that holds nothing.
+ *
+ * New readers queue behind a waiting writer, so readers cannot starve it.  A
+ * release turns to the oldest waiter.  Readers up to the next writer are given
+ * the lock.  A writer has to compete for it, like a thread that waits for a
+ * mutex, and for the same reason; see pte_mutex.c.
+ */
+enum {
+    PTE_RWLOCK_WAITERS = 0x20000000,
+    PTE_RWLOCK_WRITER = 0x10000000,
+    PTE_RWLOCK_COUNT_MASK = 0x0fffffff,
+    PTE_RWLOCK_SPINS = 200,
+    PTE_RWLOCK_PATIENCE_US = 1000
+};
 
-    if (result != 0)
-        return result;
-    result = pte_os_mutex_lock(pte_runtime_object_mutex(), 1, NULL);
-    return result == PTE_OS_OK ? 0 : pte_map_mutex_error(result, 0);
-}
-
-static void pte_rwlock_object_unlock(void)
-{
-    (void)pte_os_mutex_unlock(pte_runtime_object_mutex(), 1);
-}
-
-static int pte_rwlock_readers_lock(struct pte_rwlock *rwlock)
-{
-    int result = pte_os_mutex_lock(rwlock->readers_mutex, 1, NULL);
-
-    return result == PTE_OS_OK ? 0 : pte_map_mutex_error(result, 0);
-}
-
-static void pte_rwlock_readers_unlock(struct pte_rwlock *rwlock)
-{
-    (void)pte_os_mutex_unlock(rwlock->readers_mutex, 1);
-}
+#define PTE_RWLOCK_UNLOCKED (~(uintptr_t)0)
 
 static int pte_rwlockattr_validate(const pte_pthread_rwlockattr_t *attr,
                                    struct pte_rwlock_attr **result)
@@ -47,332 +49,358 @@ static int pte_rwlockattr_validate(const pte_pthread_rwlockattr_t *attr,
     return 0;
 }
 
-static int pte_rwlock_is_sentinel(pte_pthread_rwlock_t value)
+static int pte_rwlock_is_locked(uintptr_t state)
 {
-    return (intptr_t)value == -1;
+    return (state & ~(uintptr_t)PTE_HANDLE_LOCKED_MASK) ==
+           (uintptr_t)PTE_HANDLE_LOCKED;
 }
 
-static int pte_rwlock_create_object(struct pte_rwlock **result)
+static int pte_rwlock_is_written(uintptr_t state)
 {
-    struct pte_rwlock *object = calloc(1, sizeof(*object));
+    return pte_rwlock_is_locked(state) &&
+           (state & (uintptr_t)PTE_RWLOCK_WRITER) != 0U;
+}
 
-    *result = NULL;
-    if (object == NULL)
-        return ENOMEM;
-    object->native = pte_os_rwlock_create("pthread-rwlock", 0);
-    if (object->native < 0) {
-        int error = pte_map_rwlock_error(object->native, 0);
+static int pte_rwlock_is_read(uintptr_t state)
+{
+    return pte_rwlock_is_locked(state) && !pte_rwlock_is_written(state) &&
+           (state & (uintptr_t)PTE_RWLOCK_COUNT_MASK) != 0U;
+}
 
-        free(object);
-        return error != 0 ? error : EIO;
+static int pte_rwlock_is_free(uintptr_t state)
+{
+    return state == PTE_RWLOCK_UNLOCKED ||
+           state == ((uintptr_t)PTE_HANDLE_LOCKED |
+                     (uintptr_t)PTE_RWLOCK_WAITERS);
+}
+
+static uintptr_t pte_rwlock_load(const pte_pthread_rwlock_t *rwlock)
+{
+    return (uintptr_t)__atomic_load_n(rwlock, __ATOMIC_RELAXED);
+}
+
+/* Both update *state on failure. */
+static inline int pte_rwlock_enter(pte_pthread_rwlock_t *rwlock,
+                                   uintptr_t *state, uintptr_t desired)
+{
+    pte_pthread_rwlock_t expected = (pte_pthread_rwlock_t)*state;
+    int exchanged = __atomic_compare_exchange_n(
+        rwlock, &expected, (pte_pthread_rwlock_t)desired, 0, __ATOMIC_ACQUIRE,
+        __ATOMIC_RELAXED);
+
+    *state = (uintptr_t)expected;
+    return exchanged;
+}
+
+static inline int pte_rwlock_change(pte_pthread_rwlock_t *rwlock,
+                                    uintptr_t *state, uintptr_t desired)
+{
+    pte_pthread_rwlock_t expected = (pte_pthread_rwlock_t)*state;
+    int exchanged = __atomic_compare_exchange_n(
+        rwlock, &expected, (pte_pthread_rwlock_t)desired, 0, __ATOMIC_RELEASE,
+        __ATOMIC_RELAXED);
+
+    *state = (uintptr_t)expected;
+    return exchanged;
+}
+
+/* Only the owning thread touches its holds, so they need no lock. */
+static struct pte_read_hold *pte_rwlock_find_hold(
+    struct pte_thread *thread, const pte_pthread_rwlock_t *rwlock)
+{
+    struct pte_read_hold *hold;
+    size_t index;
+
+    for (index = 0; index < (size_t)PTE_READ_HOLDS_INLINE; ++index) {
+        if (thread->read_holds[index].rwlock == rwlock)
+            return &thread->read_holds[index];
     }
-    object->readers_mutex = pte_os_mutex_create("pthread-rwlock-readers",
-                                                 0, 0);
-    if (object->readers_mutex < 0) {
-        int error = pte_map_mutex_error(object->readers_mutex, 0);
-
-        (void)pte_os_rwlock_delete(object->native);
-        free(object);
-        return error != 0 ? error : EIO;
+    for (hold = thread->more_read_holds; hold != NULL; hold = hold->next) {
+        if (hold->rwlock == rwlock)
+            return hold;
     }
-    object->magic = PTE_RWLOCK_MAGIC;
-    atomic_init(&object->references, 1U);
-    atomic_init(&object->removed, 0);
-    atomic_init(&object->write_owner, 0);
-    atomic_init(&object->write_depth, 0U);
-    *result = object;
-    return 0;
+    return NULL;
 }
 
-static void pte_rwlock_discard_object(struct pte_rwlock *object)
+/* Finds room before the lock is taken, so that success cannot be undone by an
+ * allocation failure. */
+static struct pte_read_hold *pte_rwlock_reserve_hold(
+    struct pte_thread *thread)
 {
-    (void)pte_os_mutex_delete(object->readers_mutex);
-    (void)pte_os_rwlock_delete(object->native);
-    object->magic = 0;
-    free(object);
+    struct pte_read_hold *hold = pte_rwlock_find_hold(thread, NULL);
+
+    if (hold != NULL)
+        return hold;
+    hold = calloc(1, sizeof(*hold));
+    if (hold == NULL)
+        return NULL;
+    hold->next = thread->more_read_holds;
+    thread->more_read_holds = hold;
+    return hold;
 }
 
-static void pte_rwlock_release(struct pte_rwlock *object)
+void pte_rwlock_discard_holds(struct pte_thread *thread)
 {
-    if (object != NULL &&
-        atomic_fetch_sub_explicit(&object->references, 1U,
-                                  memory_order_acq_rel) == 1U) {
-        object->magic = 0;
-        free(object);
+    struct pte_read_hold *hold = thread->more_read_holds;
+
+    thread->more_read_holds = NULL;
+    while (hold != NULL) {
+        struct pte_read_hold *next = hold->next;
+
+        free(hold);
+        hold = next;
     }
 }
 
-static int pte_rwlock_acquire(pte_pthread_rwlock_t *rwlock,
-                              struct pte_rwlock **result)
+/*
+ * Wakes every waiter that may now have the lock.  Called with the lot locked,
+ * either by the thread giving up a lock that has waiters (released) or after a
+ * queued writer gave up and may have unblocked readers behind it.
+ */
+static void pte_rwlock_settle(pte_pthread_rwlock_t *rwlock,
+                              struct pte_lot *lot, int released,
+                              struct pte_wakes *wakes)
 {
-    pte_pthread_rwlock_t value;
-    struct pte_rwlock *object;
+    uintptr_t state = pte_rwlock_load(rwlock);
+    struct pte_waiter *granted = NULL;
+    struct pte_waiter **end = &granted;
+    struct pte_waiter *waiter = pte_lot_first(lot, rwlock);
+    uintptr_t readers = 0U;
+    uintptr_t writer = 0U;
+    uintptr_t desired;
+    int result = 0;
+
+    if (released != 0 && waiter != NULL && waiter->kind != PTE_WAITER_READ) {
+        pte_wait_queue_remove(&lot->waiters, waiter);
+        *end = waiter;
+        if (waiter->kind == PTE_WAITER_URGENT)
+            writer = (uintptr_t)PTE_RWLOCK_WRITER |
+                     (uintptr_t)pte_thread_owner(waiter->thread);
+        else
+            result = PTE_GRANT_COMPETE;
+    } else if (released != 0 || pte_rwlock_is_read(state)) {
+        while (waiter != NULL && waiter->kind == PTE_WAITER_READ) {
+            pte_wait_queue_remove(&lot->waiters, waiter);
+            *end = waiter;
+            end = &waiter->next;
+            ++readers;
+            waiter = pte_lot_first(lot, rwlock);
+        }
+    }
+    waiter = pte_lot_first(lot, rwlock);
+    do {
+        uintptr_t base = released != 0
+                             ? (uintptr_t)PTE_HANDLE_LOCKED
+                             : state & ~(uintptr_t)PTE_RWLOCK_WAITERS;
+
+        desired = base + writer + readers;
+        if (waiter != NULL)
+            desired |= (uintptr_t)PTE_RWLOCK_WAITERS;
+        else if (desired == (uintptr_t)PTE_HANDLE_LOCKED)
+            desired = PTE_RWLOCK_UNLOCKED;
+    } while (!pte_rwlock_change(rwlock, &state, desired));
+
+    while (granted != NULL) {
+        struct pte_waiter *next = granted->next;
+
+        granted->next = NULL;
+        pte_park_grant(granted, result, wakes);
+        granted = next;
+    }
+}
+
+/* Like pte_mutex_park: returns zero if the thread was given the lock,
+ * PTE_GRANT_COMPETE if it should look at the lock again, or an error. */
+static int pte_rwlock_park(pte_pthread_rwlock_t *rwlock,
+                           struct pte_thread *current, int kind,
+                           const struct timespec *absolute,
+                           pte_os_time_us_t *started)
+{
+    struct pte_waiter waiter;
+    struct pte_lot *lot;
+    pte_os_time_us_t now = 0U;
+    uintptr_t state;
+    int first = *started == 0U;
     int error;
 
-    if (rwlock == NULL || result == NULL)
-        return EINVAL;
-    *result = NULL;
-    error = pte_rwlock_object_lock();
-    if (error != 0)
-        return error;
-    value = __atomic_load_n(rwlock, __ATOMIC_ACQUIRE);
-    if (pte_rwlock_is_sentinel(value)) {
-        struct pte_rwlock *candidate;
-        pte_pthread_rwlock_t expected = value;
+    (void)pte_park_prepare(&waiter, current, rwlock);
+    (void)pte_os_clock_get(PTE_OS_CLOCK_MONOTONIC, &now);
+    waiter.kind = kind;
+    if (kind == PTE_WAITER_WRITE && first == 0 &&
+        now - *started >= (pte_os_time_us_t)PTE_RWLOCK_PATIENCE_US)
+        waiter.kind = PTE_WAITER_URGENT;
 
-        error = pte_rwlock_create_object(&candidate);
-        if (error != 0) {
-            pte_rwlock_object_unlock();
+    lot = pte_lot_lock(rwlock);
+    state = pte_rwlock_load(rwlock);
+    if (pte_rwlock_is_free(state) || !pte_rwlock_is_locked(state) ||
+        ((state & (uintptr_t)PTE_RWLOCK_WAITERS) == 0U &&
+         ((kind == PTE_WAITER_READ && pte_rwlock_is_read(state)) ||
+          !pte_rwlock_change(rwlock, &state,
+                             state | (uintptr_t)PTE_RWLOCK_WAITERS)))) {
+        pte_lot_unlock(lot);
+        return PTE_GRANT_COMPETE;
+    }
+    /* A writer that lost the race keeps its place in front. */
+    if (first != 0) {
+        *started = now;
+        pte_wait_queue_append(&lot->waiters, &waiter);
+    } else {
+        pte_wait_queue_prepend(&lot->waiters, &waiter);
+    }
+    pte_lot_unlock(lot);
+
+    error = pte_park_wait(&waiter, PTE_OS_CLOCK_REALTIME, absolute,
+                          PTE_PARK_CANCEL_IGNORE);
+    if (error != 0 && error != PTE_GRANT_COMPETE) {
+        struct pte_wakes wakes;
+
+        lot = pte_lot_lock(rwlock);
+        if (pte_park_granted(&waiter) == 0) {
+            wakes.count = 0U;
+            pte_wait_queue_remove(&lot->waiters, &waiter);
+            pte_rwlock_settle(rwlock, lot, 0, &wakes);
+            pte_lot_unlock(lot);
+            pte_park_send(&wakes);
             return error;
         }
-        if (!__atomic_compare_exchange_n(
-                rwlock, &expected, candidate, 0,
-                __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {
-            pte_rwlock_discard_object(candidate);
-            value = expected;
-        } else {
-            value = candidate;
-        }
+        /* Chosen just before the time was up, which wins. */
+        pte_lot_unlock(lot);
+        pte_park_settle(&waiter);
+        error = waiter.result;
     }
-    if (value == NULL || pte_rwlock_is_sentinel(value)) {
-        pte_rwlock_object_unlock();
+    if (error == 0)
+        (void)__atomic_load_n(rwlock, __ATOMIC_ACQUIRE);
+    return error;
+}
+
+/* The state after this thread joins, or zero if it has to wait. */
+static uintptr_t pte_rwlock_admit(uintptr_t state, int write, uint32_t owner)
+{
+    if (pte_rwlock_is_free(state)) {
+        uintptr_t base = state == PTE_RWLOCK_UNLOCKED
+                             ? (uintptr_t)PTE_HANDLE_LOCKED
+                             : state;
+
+        return write != 0 ? base | (uintptr_t)PTE_RWLOCK_WRITER |
+                                (uintptr_t)owner
+                          : base + 1U;
+    }
+    if (write == 0 && pte_rwlock_is_read(state) &&
+        (state & (uintptr_t)PTE_RWLOCK_WAITERS) == 0U)
+        return state + 1U;
+    return 0U;
+}
+
+static int pte_rwlock_acquire(pte_pthread_rwlock_t *rwlock, int write,
+                              int try_only, const struct timespec *absolute)
+{
+    struct pte_thread *current;
+    struct pte_read_hold *hold;
+    pte_os_time_us_t started = 0U;
+    uintptr_t state;
+    uint32_t owner;
+    int spins = 0;
+
+    if (rwlock == NULL)
         return EINVAL;
-    }
-    object = value;
-    if (object->magic != PTE_RWLOCK_MAGIC ||
-        atomic_load_explicit(&object->removed, memory_order_acquire) != 0) {
-        pte_rwlock_object_unlock();
+    current = pte_thread_current_record();
+    if (current == NULL)
+        return EAGAIN;
+    owner = pte_thread_owner(current);
+    state = pte_rwlock_load(rwlock);
+    if (state != PTE_RWLOCK_UNLOCKED && !pte_rwlock_is_locked(state))
         return EINVAL;
-    }
-    (void)atomic_fetch_add_explicit(&object->references, 1U,
-                                    memory_order_relaxed);
-    pte_rwlock_object_unlock();
-    *result = object;
-    return 0;
-}
-
-static struct pte_rwlock_reader *pte_rwlock_find_reader(
-    struct pte_rwlock *rwlock, pte_os_uid_t thread,
-    struct pte_rwlock_reader **previous)
-{
-    struct pte_rwlock_reader *prior = NULL;
-    struct pte_rwlock_reader *reader = rwlock->readers;
-
-    while (reader != NULL) {
-        if (reader->thread == thread)
-            break;
-        prior = reader;
-        reader = reader->next;
-    }
-    if (previous != NULL)
-        *previous = prior;
-    return reader;
-}
-
-static int pte_rwlock_current_is_reader(struct pte_rwlock *rwlock,
-                                        pte_os_uid_t current,
-                                        int *is_reader)
-{
-    int error = pte_rwlock_readers_lock(rwlock);
-
-    if (error != 0)
-        return error;
-    *is_reader = pte_rwlock_find_reader(rwlock, current, NULL) != NULL;
-    pte_rwlock_readers_unlock(rwlock);
-    return 0;
-}
-
-static int pte_rwlock_record_recursive_reader(struct pte_rwlock *rwlock,
-                                              pte_os_uid_t current,
-                                              int *acquired)
-{
-    struct pte_rwlock_reader *reader;
-    int error = pte_rwlock_readers_lock(rwlock);
-
-    if (error != 0)
-        return error;
-    reader = pte_rwlock_find_reader(rwlock, current, NULL);
-    if (reader == NULL) {
-        *acquired = 0;
-    } else if (reader->depth == UINT_MAX) {
-        pte_rwlock_readers_unlock(rwlock);
-        return EAGAIN;
-    } else {
-        ++reader->depth;
-        *acquired = 1;
-    }
-    pte_rwlock_readers_unlock(rwlock);
-    return 0;
-}
-
-static int pte_rwlock_record_reader(struct pte_rwlock *rwlock,
-                                    pte_os_uid_t current)
-{
-    struct pte_rwlock_reader *candidate = malloc(sizeof(*candidate));
-    struct pte_rwlock_reader *reader;
-    int error;
-
-    if (candidate == NULL) {
-        (void)pte_os_rwlock_read_unlock(rwlock->native);
-        return ENOMEM;
-    }
-    candidate->next = NULL;
-    candidate->thread = current;
-    candidate->depth = 1U;
-    error = pte_rwlock_readers_lock(rwlock);
-    if (error != 0) {
-        free(candidate);
-        (void)pte_os_rwlock_read_unlock(rwlock->native);
-        return error;
-    }
-    reader = pte_rwlock_find_reader(rwlock, current, NULL);
-    if (reader != NULL) {
-        ++reader->depth;
-        free(candidate);
-    } else {
-        candidate->next = rwlock->readers;
-        rwlock->readers = candidate;
-    }
-    pte_rwlock_readers_unlock(rwlock);
-    return 0;
-}
-
-static int pte_rwlock_record_reader_unlock(struct pte_rwlock *rwlock,
-                                           pte_os_uid_t current)
-{
-    struct pte_rwlock_reader *previous;
-    struct pte_rwlock_reader *reader;
-    int error = pte_rwlock_readers_lock(rwlock);
-
-    if (error != 0)
-        return error;
-    reader = pte_rwlock_find_reader(rwlock, current, &previous);
-    if (reader == NULL) {
-        pte_rwlock_readers_unlock(rwlock);
-        return EPERM;
-    }
-    if (reader->depth > 1U) {
-        --reader->depth;
-        pte_rwlock_readers_unlock(rwlock);
+    if (pte_rwlock_is_written(state) &&
+        ((uint32_t)state & PTE_OWNER_MASK) == owner)
+        return try_only != 0 ? EBUSY : EDEADLK;
+    hold = pte_rwlock_find_hold(current, rwlock);
+    if (hold != NULL && pte_rwlock_is_read(state)) {
+        if (write != 0)
+            return try_only != 0 ? EBUSY : EDEADLK;
+        if (hold->depth == UINT_MAX)
+            return EAGAIN;
+        ++hold->depth;
         return 0;
     }
-    error = pte_os_rwlock_read_unlock(rwlock->native);
-    if (error != PTE_OS_OK) {
-        pte_rwlock_readers_unlock(rwlock);
-        return pte_map_rwlock_error(error, 0);
-    }
-    --reader->depth;
-    if (reader->depth == 0U) {
-        if (previous == NULL)
-            rwlock->readers = reader->next;
-        else
-            previous->next = reader->next;
-        free(reader);
-    }
-    pte_rwlock_readers_unlock(rwlock);
-    return 0;
-}
-
-static int pte_rwlock_check_self(struct pte_rwlock *rwlock,
-                                 pte_os_uid_t current, int write)
-{
-    int is_reader;
-    int error;
-
-    if ((pte_os_uid_t)atomic_load_explicit(
-            &rwlock->write_owner, memory_order_acquire) == current)
-        return EDEADLK;
-    if (write == 0)
-        return 0;
-    error = pte_rwlock_current_is_reader(rwlock, current, &is_reader);
-    if (error != 0)
-        return error;
-    return is_reader != 0 ? EDEADLK : 0;
-}
-
-static int pte_rwlock_record_lock(struct pte_rwlock *rwlock,
-                                  pte_os_uid_t current, int write,
-                                  int try_only, uint32_t *timeout)
-{
-    int result;
-
-    if (write != 0) {
-        if (try_only != 0)
-            result = pte_os_rwlock_try_write_lock(rwlock->native);
-        else
-            result = pte_os_rwlock_write_lock(rwlock->native, timeout);
-    } else {
-        if (try_only != 0)
-            result = pte_os_rwlock_try_read_lock(rwlock->native);
-        else
-            result = pte_os_rwlock_read_lock(rwlock->native, timeout);
-    }
-    if (result != PTE_OS_OK)
-        return pte_map_rwlock_error(result, try_only);
-    if (write != 0) {
-        atomic_store_explicit(&rwlock->write_depth, 1U,
-                              memory_order_relaxed);
-        atomic_store_explicit(&rwlock->write_owner, (int)current,
-                              memory_order_release);
-        return 0;
-    }
-    return pte_rwlock_record_reader(rwlock, current);
-}
-
-static int pte_rwlock_lock_common(pte_pthread_rwlock_t *rwlock_handle,
-                                  int write, int try_only,
-                                  const struct timespec *absolute)
-{
-    struct pte_rwlock *rwlock;
-    pte_os_uid_t current;
-    int error = pte_rwlock_acquire(rwlock_handle, &rwlock);
-
-    if (error != 0)
-        return error;
-    current = pte_os_thread_current();
-    if (current < 0) {
-        pte_rwlock_release(rwlock);
-        return EAGAIN;
-    }
-    error = pte_rwlock_check_self(rwlock, current, write);
-    if (error != 0) {
-        pte_rwlock_release(rwlock);
-        return error;
+    if (hold != NULL) {
+        /* The lock was reinitialized while this thread still held it. */
+        hold->rwlock = NULL;
     }
     if (write == 0) {
-        int recursive;
-
-        error = pte_rwlock_record_recursive_reader(rwlock, current,
-                                                   &recursive);
-        if (error != 0 || recursive != 0) {
-            pte_rwlock_release(rwlock);
-            return error;
-        }
+        hold = pte_rwlock_reserve_hold(current);
+        if (hold == NULL)
+            return ENOMEM;
     }
-    if (absolute == NULL) {
-        error = pte_rwlock_record_lock(rwlock, current, write,
-                                       try_only, NULL);
-    } else {
-        error = pte_rwlock_record_lock(rwlock, current, write, 1, NULL);
-        if (error == EBUSY) {
-            for (;;) {
-                uint64_t remaining;
-                uint32_t timeout;
+    for (;;) {
+        uintptr_t desired = pte_rwlock_admit(state, write, owner);
 
-                error = pte_deadline_remaining(PTE_OS_CLOCK_REALTIME,
-                                               absolute, &remaining);
-                if (error != 0)
-                    break;
-                timeout = pte_wait_chunk(remaining);
-                error = pte_rwlock_record_lock(rwlock, current, write,
-                                               0, &timeout);
-                if (error != ETIMEDOUT)
-                    break;
-            }
+        if (desired != 0U) {
+            if (pte_rwlock_enter(rwlock, &state, desired))
+                break;
+            continue;
         }
+        if (!pte_rwlock_is_locked(state))
+            return EINVAL;
+        if (try_only != 0)
+            return EBUSY;
+        if (spins < PTE_RWLOCK_SPINS &&
+            (started != 0U ||
+             (state & (uintptr_t)PTE_RWLOCK_WAITERS) == 0U)) {
+            ++spins;
+            pte_cpu_relax();
+        } else {
+            int error = pte_rwlock_park(
+                rwlock, current,
+                write != 0 ? PTE_WAITER_WRITE : PTE_WAITER_READ, absolute,
+                &started);
+
+            if (error == 0)
+                break;
+            if (error != PTE_GRANT_COMPETE)
+                return error;
+            spins = 0;
+        }
+        state = pte_rwlock_load(rwlock);
     }
-    pte_rwlock_release(rwlock);
-    return error;
+    if (write == 0) {
+        hold->rwlock = rwlock;
+        hold->depth = 1U;
+    }
+    return 0;
+}
+
+/* Gives up one thread's share.  Never touches the handle afterwards. */
+static void pte_rwlock_leave(pte_pthread_rwlock_t *rwlock)
+{
+    uintptr_t state = pte_rwlock_load(rwlock);
+
+    for (;;) {
+        int last = pte_rwlock_is_written(state) ||
+                   (state & (uintptr_t)PTE_RWLOCK_COUNT_MASK) == 1U;
+        struct pte_wakes wakes;
+        struct pte_lot *lot;
+
+        if (last == 0 || (state & (uintptr_t)PTE_RWLOCK_WAITERS) == 0U) {
+            if (pte_rwlock_change(rwlock, &state,
+                                  last != 0 ? PTE_RWLOCK_UNLOCKED
+                                            : state - 1U))
+                return;
+            continue;
+        }
+        wakes.count = 0U;
+        lot = pte_lot_lock(rwlock);
+        /* A waiter that gave up may have admitted new readers meanwhile. */
+        state = pte_rwlock_load(rwlock);
+        if ((state & (uintptr_t)PTE_RWLOCK_WAITERS) != 0U &&
+            (pte_rwlock_is_written(state) ||
+             (state & (uintptr_t)PTE_RWLOCK_COUNT_MASK) == 1U)) {
+            pte_rwlock_settle(rwlock, lot, 1, &wakes);
+            pte_lot_unlock(lot);
+            pte_park_send(&wakes);
+            return;
+        }
+        pte_lot_unlock(lot);
+    }
 }
 
 int PTE_API(pthread_rwlockattr_init)(pte_pthread_rwlockattr_t *attr)
@@ -426,9 +454,7 @@ int PTE_API(pthread_rwlockattr_setpshared)(
 
     if (error != 0)
         return error;
-    if (pshared == PTE_PTHREAD_PROCESS_SHARED)
-        return ENOTSUP;
-    if (pshared != PTE_PTHREAD_PROCESS_PRIVATE)
+    if (pte_pshared_is_valid(pshared) == 0)
         return EINVAL;
     object->pshared = pshared;
     return 0;
@@ -437,172 +463,102 @@ int PTE_API(pthread_rwlockattr_setpshared)(
 int PTE_API(pthread_rwlock_init)(pte_pthread_rwlock_t *rwlock,
                                  const pte_pthread_rwlockattr_t *attr)
 {
-    struct pte_rwlock_attr *attributes;
-    struct pte_rwlock *object;
-    int error;
-
     if (rwlock == NULL)
         return EINVAL;
     if (attr != NULL) {
-        error = pte_rwlockattr_validate(attr, &attributes);
+        struct pte_rwlock_attr *attributes;
+        int error = pte_rwlockattr_validate(attr, &attributes);
+
         if (error != 0)
             return error;
-        if (attributes->pshared != PTE_PTHREAD_PROCESS_PRIVATE)
-            return ENOTSUP;
     }
-    error = pte_rwlock_create_object(&object);
-    if (error != 0)
-        return error;
-    error = pte_rwlock_object_lock();
-    if (error != 0) {
-        pte_rwlock_discard_object(object);
-        return error;
-    }
-    __atomic_store_n(rwlock, object, __ATOMIC_RELEASE);
-    pte_rwlock_object_unlock();
+    __atomic_store_n(rwlock, PTE_PTHREAD_RWLOCK_INITIALIZER,
+                     __ATOMIC_RELEASE);
     return 0;
 }
 
 int PTE_API(pthread_rwlock_destroy)(pte_pthread_rwlock_t *rwlock)
 {
-    pte_pthread_rwlock_t value;
-    struct pte_rwlock *object;
-    struct pte_os_rwlock_info info;
-    int error;
+    uintptr_t state;
 
     if (rwlock == NULL)
         return EINVAL;
-    error = pte_rwlock_object_lock();
-    if (error != 0)
-        return error;
-    value = __atomic_load_n(rwlock, __ATOMIC_ACQUIRE);
-    if (pte_rwlock_is_sentinel(value)) {
-        __atomic_store_n(rwlock, NULL, __ATOMIC_RELEASE);
-        pte_rwlock_object_unlock();
-        return 0;
-    }
-    if (value == NULL) {
-        pte_rwlock_object_unlock();
-        return EINVAL;
-    }
-    object = value;
-    if (object->magic != PTE_RWLOCK_MAGIC ||
-        atomic_load_explicit(&object->removed, memory_order_acquire) != 0) {
-        pte_rwlock_object_unlock();
-        return EINVAL;
-    }
-    if (atomic_load_explicit(&object->references, memory_order_acquire) != 1U) {
-        pte_rwlock_object_unlock();
-        return EBUSY;
-    }
-    error = pte_os_rwlock_get_info(object->native, &info);
-    if (error != PTE_OS_OK) {
-        pte_rwlock_object_unlock();
-        return pte_map_rwlock_error(error, 0);
-    }
-    if (info.lock_count != 0 || info.read_waiters != 0U ||
-        info.write_waiters != 0U || object->readers != NULL ||
-        atomic_load_explicit(&object->write_depth,
-                             memory_order_acquire) != 0U) {
-        pte_rwlock_object_unlock();
-        return EBUSY;
-    }
-    error = pte_os_mutex_delete(object->readers_mutex);
-    if (error != PTE_OS_OK) {
-        pte_rwlock_object_unlock();
-        return pte_map_mutex_error(error, 0);
-    }
-    error = pte_os_rwlock_delete(object->native);
-    if (error != PTE_OS_OK) {
-        pte_rwlock_object_unlock();
-        return pte_map_rwlock_error(error, 0);
-    }
-    atomic_store_explicit(&object->removed, 1, memory_order_release);
-    __atomic_store_n(rwlock, NULL, __ATOMIC_RELEASE);
-    pte_rwlock_object_unlock();
-    pte_rwlock_release(object);
+    state = pte_rwlock_load(rwlock);
+    do {
+        if (pte_rwlock_is_locked(state))
+            return EBUSY;
+        if (state != PTE_RWLOCK_UNLOCKED)
+            return EINVAL;
+    } while (!pte_rwlock_change(rwlock, &state, 0U));
     return 0;
 }
 
 int PTE_API(pthread_rwlock_rdlock)(pte_pthread_rwlock_t *rwlock)
 {
-    return pte_rwlock_lock_common(rwlock, 0, 0, NULL);
+    return pte_rwlock_acquire(rwlock, 0, 0, NULL);
 }
 
 int PTE_API(pthread_rwlock_tryrdlock)(pte_pthread_rwlock_t *rwlock)
 {
-    return pte_rwlock_lock_common(rwlock, 0, 1, NULL);
+    return pte_rwlock_acquire(rwlock, 0, 1, NULL);
 }
 
 int PTE_API(pthread_rwlock_timedrdlock)(
     pte_pthread_rwlock_t *rwlock, const struct timespec *absolute)
 {
-    if (pte_timespec_validate(absolute) != 0)
+    if (absolute != NULL && pte_timespec_validate(absolute) != 0)
         return EINVAL;
-    return pte_rwlock_lock_common(rwlock, 0, 0, absolute);
+    return pte_rwlock_acquire(rwlock, 0, 0, absolute);
 }
 
 int PTE_API(pthread_rwlock_wrlock)(pte_pthread_rwlock_t *rwlock)
 {
-    return pte_rwlock_lock_common(rwlock, 1, 0, NULL);
+    return pte_rwlock_acquire(rwlock, 1, 0, NULL);
 }
 
 int PTE_API(pthread_rwlock_trywrlock)(pte_pthread_rwlock_t *rwlock)
 {
-    return pte_rwlock_lock_common(rwlock, 1, 1, NULL);
+    return pte_rwlock_acquire(rwlock, 1, 1, NULL);
 }
 
 int PTE_API(pthread_rwlock_timedwrlock)(
     pte_pthread_rwlock_t *rwlock, const struct timespec *absolute)
 {
-    if (pte_timespec_validate(absolute) != 0)
+    if (absolute != NULL && pte_timespec_validate(absolute) != 0)
         return EINVAL;
-    return pte_rwlock_lock_common(rwlock, 1, 0, absolute);
+    return pte_rwlock_acquire(rwlock, 1, 0, absolute);
 }
 
-int PTE_API(pthread_rwlock_unlock)(pte_pthread_rwlock_t *rwlock_handle)
+int PTE_API(pthread_rwlock_unlock)(pte_pthread_rwlock_t *rwlock)
 {
-    struct pte_rwlock *rwlock;
-    pte_os_uid_t current;
-    pte_os_uid_t owner;
-    int error = pte_rwlock_acquire(rwlock_handle, &rwlock);
+    struct pte_thread *current;
+    struct pte_read_hold *hold;
+    uintptr_t state;
 
-    if (error != 0)
-        return error;
-    current = pte_os_thread_current();
-    if (current < 0) {
-        pte_rwlock_release(rwlock);
-        return EAGAIN;
-    }
-    owner = (pte_os_uid_t)atomic_load_explicit(
-        &rwlock->write_owner, memory_order_acquire);
-    if (owner == current) {
-        if (atomic_load_explicit(&rwlock->write_depth,
-                                 memory_order_acquire) != 1U) {
-            pte_rwlock_release(rwlock);
-            return EPERM;
-        }
-        atomic_store_explicit(&rwlock->write_depth, 0U,
-                              memory_order_release);
-        atomic_store_explicit(&rwlock->write_owner, 0,
-                              memory_order_release);
-        error = pte_os_rwlock_write_unlock(rwlock->native);
-        if (error != PTE_OS_OK) {
-            atomic_store_explicit(&rwlock->write_depth, 1U,
-                                  memory_order_relaxed);
-            atomic_store_explicit(&rwlock->write_owner, (int)current,
-                                  memory_order_release);
-            pte_rwlock_release(rwlock);
-            return pte_map_rwlock_error(error, 0);
-        }
-        pte_rwlock_release(rwlock);
+    if (rwlock == NULL)
+        return EINVAL;
+    state = pte_rwlock_load(rwlock);
+    if (state == PTE_RWLOCK_UNLOCKED)
+        return EPERM;
+    if (!pte_rwlock_is_locked(state))
+        return EINVAL;
+    /* As in VitaSDK's library, another thread may end a write lock.  It cannot
+     * end a read lock: the reader would go on believing that it holds one. */
+    if (pte_rwlock_is_written(state)) {
+        pte_rwlock_leave(rwlock);
         return 0;
     }
-    if (owner != 0) {
-        pte_rwlock_release(rwlock);
+    current = pte_thread_current_record();
+    if (current == NULL)
+        return EAGAIN;
+    hold = pte_rwlock_find_hold(current, rwlock);
+    if (hold == NULL)
         return EPERM;
+    if (hold->depth > 1U) {
+        --hold->depth;
+        return 0;
     }
-    error = pte_rwlock_record_reader_unlock(rwlock, current);
-    pte_rwlock_release(rwlock);
-    return error;
+    hold->rwlock = NULL;
+    pte_rwlock_leave(rwlock);
+    return 0;
 }

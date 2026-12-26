@@ -5,10 +5,15 @@ extern int errno;
 
 #define EPERM 1
 #define ESRCH 3
+#define EINTR 4
 #define EIO 5
 #define EAGAIN 11
 #define ENOMEM 12
 #define EBUSY 16
+#define EACCES 13
+#define ENOENT 2
+#define EEXIST 17
+#define ENAMETOOLONG 91
 #define EINVAL 22
 #define EDEADLK 35
 #define ERANGE 34

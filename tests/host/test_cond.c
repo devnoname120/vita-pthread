@@ -173,15 +173,17 @@ static int cond_attributes_and_initialization(void)
     PTE_EXPECT_EQ(pshared, PTE_PTHREAD_PROCESS_PRIVATE);
     PTE_EXPECT_EQ(PTE_API(pthread_condattr_setpshared)(
                       &attr, PTE_PTHREAD_PROCESS_SHARED),
-                  ENOTSUP);
+                  0);
+    PTE_EXPECT_EQ(PTE_API(pthread_condattr_getpshared)(&attr, &pshared), 0);
+    PTE_EXPECT_EQ(pshared, PTE_PTHREAD_PROCESS_SHARED);
 
     PTE_EXPECT_EQ(PTE_API(pthread_cond_init)(&explicit_cond, &attr), 0);
-    PTE_EXPECT_EQ(pte_host_object_count(), objects_before + 1U);
+    PTE_EXPECT_EQ(pte_host_object_count(), objects_before);
     PTE_EXPECT_EQ(PTE_API(pthread_cond_destroy)(&explicit_cond), 0);
     PTE_EXPECT_TRUE(explicit_cond == NULL);
     PTE_EXPECT_EQ(pte_host_object_count(), objects_before);
     PTE_EXPECT_EQ(PTE_API(pthread_cond_signal)(&static_cond), 0);
-    PTE_EXPECT_EQ(pte_host_object_count(), objects_before + 1U);
+    PTE_EXPECT_EQ(pte_host_object_count(), objects_before);
     PTE_EXPECT_EQ(PTE_API(pthread_cond_destroy)(&static_cond), 0);
     PTE_EXPECT_EQ(pte_host_object_count(), objects_before);
     PTE_EXPECT_EQ(PTE_API(pthread_condattr_destroy)(&attr), 0);

@@ -2,260 +2,129 @@
 
 #include <errno.h>
 #include <stdint.h>
-#include <stdlib.h>
 
-
+/*
+ * The handle is the lock: PTHREAD_SPINLOCK_INITIALIZER while free, or the
+ * owner's identity while held.
+ *
+ * SCE schedules by strict priority, so a waiter that only spins would starve a
+ * lower-priority holder on its own core forever.  Waiters therefore sleep
+ * between short bursts, for longer the longer the lock stays held.
+ */
 enum {
-    PTE_SPIN_YIELD_INTERVAL = 64
+    PTE_SPIN_BURST = 64,
+    PTE_SPIN_MAX_DELAY_US = 128
 };
 
-static int pte_spin_object_lock(void)
-{
-    int result = pte_runtime_ensure();
+#define PTE_SPIN_FREE (~(uintptr_t)0)
 
-    if (result != 0)
-        return result;
-    result = pte_os_mutex_lock(pte_runtime_object_mutex(), 1, NULL);
-    return result == PTE_OS_OK ? 0 : pte_map_mutex_error(result, 0);
+static int pte_spin_is_held(uintptr_t state)
+{
+    return (state & ~(uintptr_t)PTE_HANDLE_LOCKED_MASK) ==
+           (uintptr_t)PTE_HANDLE_LOCKED;
 }
 
-static void pte_spin_object_unlock(void)
+/* EBUSY and EDEADLK tell someone else's hold from the caller's own. */
+static int pte_spin_attempt(pte_pthread_spinlock_t *spin, uintptr_t held)
 {
-    (void)pte_os_mutex_unlock(pte_runtime_object_mutex(), 1);
+    pte_pthread_spinlock_t expected = PTE_PTHREAD_SPINLOCK_INITIALIZER;
+
+    if (__atomic_compare_exchange_n(spin, &expected,
+                                    (pte_pthread_spinlock_t)held, 0,
+                                    __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+        return 0;
+    if ((uintptr_t)expected == held)
+        return EDEADLK;
+    return pte_spin_is_held((uintptr_t)expected) ? EBUSY : EINVAL;
 }
 
-static int pte_spin_is_sentinel(pte_pthread_spinlock_t value)
+static int pte_spin_identify(const pte_pthread_spinlock_t *spin,
+                             uintptr_t *held)
 {
-    return (intptr_t)value == -1;
-}
+    struct pte_thread *current;
 
-static int pte_spin_create_object(struct pte_spin **result)
-{
-    struct pte_spin *object = calloc(1, sizeof(*object));
-
-    *result = NULL;
-    if (object == NULL)
-        return ENOMEM;
-    object->magic = PTE_SPIN_MAGIC;
-    atomic_init(&object->references, 1U);
-    atomic_init(&object->removed, 0);
-    atomic_init(&object->owner, 0);
-    *result = object;
+    if (spin == NULL)
+        return EINVAL;
+    current = pte_thread_current_record();
+    if (current == NULL)
+        return EAGAIN;
+    *held = (uintptr_t)PTE_HANDLE_LOCKED |
+            (uintptr_t)pte_thread_owner(current);
     return 0;
-}
-
-static void pte_spin_release(struct pte_spin *object)
-{
-    if (object != NULL &&
-        atomic_fetch_sub_explicit(&object->references, 1U,
-                                  memory_order_acq_rel) == 1U) {
-        object->magic = 0;
-        free(object);
-    }
-}
-
-static int pte_spin_acquire(pte_pthread_spinlock_t *spin,
-                            struct pte_spin **result)
-{
-    pte_pthread_spinlock_t value;
-    struct pte_spin *object;
-    int error;
-
-    if (spin == NULL || result == NULL)
-        return EINVAL;
-    *result = NULL;
-    error = pte_spin_object_lock();
-    if (error != 0)
-        return error;
-    value = __atomic_load_n(spin, __ATOMIC_ACQUIRE);
-    if (pte_spin_is_sentinel(value)) {
-        struct pte_spin *candidate;
-        pte_pthread_spinlock_t expected = value;
-
-        error = pte_spin_create_object(&candidate);
-        if (error != 0) {
-            pte_spin_object_unlock();
-            return error;
-        }
-        if (!__atomic_compare_exchange_n(
-                spin, &expected, candidate, 0,
-                __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {
-            pte_spin_release(candidate);
-            value = expected;
-        } else {
-            value = candidate;
-        }
-    }
-    if (value == NULL || pte_spin_is_sentinel(value)) {
-        pte_spin_object_unlock();
-        return EINVAL;
-    }
-    object = value;
-    if (object->magic != PTE_SPIN_MAGIC ||
-        atomic_load_explicit(&object->removed, memory_order_acquire) != 0) {
-        pte_spin_object_unlock();
-        return EINVAL;
-    }
-    (void)atomic_fetch_add_explicit(&object->references, 1U,
-                                    memory_order_relaxed);
-    pte_spin_object_unlock();
-    *result = object;
-    return 0;
-}
-
-static void pte_spin_relax(void)
-{
-#if defined(__arm__) || defined(__aarch64__)
-    __asm__ volatile("yield" ::: "memory");
-#else
-    atomic_signal_fence(memory_order_seq_cst);
-#endif
 }
 
 int PTE_API(pthread_spin_init)(pte_pthread_spinlock_t *spin, int pshared)
 {
-    struct pte_spin *object;
-    int error;
-
     if (spin == NULL)
         return EINVAL;
-    if (pshared == PTE_PTHREAD_PROCESS_SHARED)
-        return ENOTSUP;
-    if (pshared != PTE_PTHREAD_PROCESS_PRIVATE)
+    if (pte_pshared_is_valid(pshared) == 0)
         return EINVAL;
-    error = pte_spin_create_object(&object);
-    if (error != 0)
-        return error;
-    error = pte_spin_object_lock();
-    if (error != 0) {
-        pte_spin_release(object);
-        return error;
-    }
-    __atomic_store_n(spin, object, __ATOMIC_RELEASE);
-    pte_spin_object_unlock();
+    __atomic_store_n(spin, PTE_PTHREAD_SPINLOCK_INITIALIZER,
+                     __ATOMIC_RELEASE);
     return 0;
 }
 
 int PTE_API(pthread_spin_destroy)(pte_pthread_spinlock_t *spin)
 {
-    pte_pthread_spinlock_t value;
-    struct pte_spin *object;
-    int error;
+    pte_pthread_spinlock_t expected = PTE_PTHREAD_SPINLOCK_INITIALIZER;
 
     if (spin == NULL)
         return EINVAL;
-    error = pte_spin_object_lock();
-    if (error != 0)
-        return error;
-    value = __atomic_load_n(spin, __ATOMIC_ACQUIRE);
-    if (pte_spin_is_sentinel(value)) {
-        __atomic_store_n(spin, NULL, __ATOMIC_RELEASE);
-        pte_spin_object_unlock();
+    if (__atomic_compare_exchange_n(spin, &expected, NULL, 0,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
         return 0;
-    }
-    if (value == NULL) {
-        pte_spin_object_unlock();
-        return EINVAL;
-    }
-    object = value;
-    if (object->magic != PTE_SPIN_MAGIC ||
-        atomic_load_explicit(&object->removed, memory_order_acquire) != 0) {
-        pte_spin_object_unlock();
-        return EINVAL;
-    }
-    if (atomic_load_explicit(&object->references, memory_order_acquire) != 1U ||
-        atomic_load_explicit(&object->owner, memory_order_acquire) != 0) {
-        pte_spin_object_unlock();
-        return EBUSY;
-    }
-    atomic_store_explicit(&object->removed, 1, memory_order_release);
-    __atomic_store_n(spin, NULL, __ATOMIC_RELEASE);
-    pte_spin_object_unlock();
-    pte_spin_release(object);
-    return 0;
+    return pte_spin_is_held((uintptr_t)expected) ? EBUSY : EINVAL;
 }
 
 int PTE_API(pthread_spin_trylock)(pte_pthread_spinlock_t *spin)
 {
-    struct pte_spin *object;
-    pte_os_uid_t current;
-    int expected = 0;
-    int error = pte_spin_acquire(spin, &object);
+    uintptr_t held;
+    int error = pte_spin_identify(spin, &held);
 
     if (error != 0)
         return error;
-    current = pte_os_thread_current();
-    if (current < 0) {
-        pte_spin_release(object);
-        return EAGAIN;
-    }
-    if (!atomic_compare_exchange_strong_explicit(
-            &object->owner, &expected, (int)current,
-            memory_order_acquire, memory_order_relaxed))
-        error = EBUSY;
-    pte_spin_release(object);
-    return error;
+    error = pte_spin_attempt(spin, held);
+    return error == EDEADLK ? EBUSY : error;
 }
 
 int PTE_API(pthread_spin_lock)(pte_pthread_spinlock_t *spin)
 {
-    struct pte_spin *object;
-    pte_os_uid_t current;
-    unsigned int attempts = 0U;
-    int error = pte_spin_acquire(spin, &object);
+    uint32_t delay = 1U;
+    uintptr_t held;
+    int error = pte_spin_identify(spin, &held);
 
     if (error != 0)
         return error;
-    current = pte_os_thread_current();
-    if (current < 0) {
-        pte_spin_release(object);
-        return EAGAIN;
-    }
     for (;;) {
-        int expected = 0;
+        int attempt;
 
-        if (atomic_compare_exchange_weak_explicit(
-                &object->owner, &expected, (int)current,
-                memory_order_acquire, memory_order_relaxed)) {
-            error = 0;
-            break;
+        for (attempt = 0; attempt < PTE_SPIN_BURST; ++attempt) {
+            error = pte_spin_attempt(spin, held);
+            if (error != EBUSY)
+                return error;
+            pte_cpu_relax();
         }
-        if ((pte_os_uid_t)expected == current) {
-            error = EDEADLK;
-            break;
-        }
-        pte_spin_relax();
-        ++attempts;
-        if (attempts == PTE_SPIN_YIELD_INTERVAL) {
-            error = pte_os_yield() == PTE_OS_OK ? 0 : EIO;
-            if (error != 0)
-                break;
-            attempts = 0U;
-        }
+        if (pte_os_delay_us(delay) != PTE_OS_OK)
+            return EIO;
+        if (delay < (uint32_t)PTE_SPIN_MAX_DELAY_US)
+            delay *= 2U;
     }
-    pte_spin_release(object);
-    return error;
 }
 
+/* As on most systems, any thread may release the lock, and releasing a free one
+ * does nothing. */
 int PTE_API(pthread_spin_unlock)(pte_pthread_spinlock_t *spin)
 {
-    struct pte_spin *object;
-    pte_os_uid_t current;
-    int expected;
-    int error = pte_spin_acquire(spin, &object);
+    pte_pthread_spinlock_t expected;
 
-    if (error != 0)
-        return error;
-    current = pte_os_thread_current();
-    if (current < 0) {
-        pte_spin_release(object);
-        return EAGAIN;
+    if (spin == NULL)
+        return EINVAL;
+    expected = __atomic_load_n(spin, __ATOMIC_RELAXED);
+    while (pte_spin_is_held((uintptr_t)expected)) {
+        if (__atomic_compare_exchange_n(spin, &expected,
+                                        PTE_PTHREAD_SPINLOCK_INITIALIZER, 0,
+                                        __ATOMIC_RELEASE, __ATOMIC_RELAXED))
+            return 0;
     }
-    expected = (int)current;
-    if (!atomic_compare_exchange_strong_explicit(
-            &object->owner, &expected, 0,
-            memory_order_release, memory_order_relaxed))
-        error = EPERM;
-    pte_spin_release(object);
-    return error;
+    return (uintptr_t)expected == PTE_SPIN_FREE ? 0 : EINVAL;
 }

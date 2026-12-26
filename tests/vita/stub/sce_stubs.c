@@ -7,6 +7,9 @@
 #include <psp2/kernel/processmgr.h>
 #include <vitasdk/utils.h>
 
+/* Weak and usually absent on the Vita; the host linker wants it defined. */
+unsigned int _pthread_stack_default_user;
+
 int errno;
 struct pte_sce_stub_state pte_sce_stub;
 
@@ -37,7 +40,6 @@ void pte_sce_stub_reset(void)
     pte_sce_stub.provide_pthread_slot = 1;
     pte_sce_stub.thread_info.size = sizeof(pte_sce_stub.thread_info);
     pte_sce_stub.mutex_info.size = sizeof(pte_sce_stub.mutex_info);
-    pte_sce_stub.rwlock_info.size = sizeof(pte_sce_stub.rwlock_info);
 }
 
 SceUID sceKernelCreateThread(const char *name, SceKernelThreadEntry entry,
@@ -142,7 +144,7 @@ SceUID sceKernelCreateMutex(const char *name, SceUInt attr,
                             int initial_count,
                             SceKernelMutexOptParam *options)
 {
-    (void)options;
+    pte_sce_stub.last_ceiling = options == NULL ? 0 : options->ceilingPriority;
     pte_sce_stub.last_name = name;
     pte_sce_stub.last_attr = attr;
     pte_sce_stub.last_count = initial_count;
@@ -242,66 +244,6 @@ int sceKernelWaitEventFlag(SceUID event, SceUInt bits, SceUInt mode,
     return pte_sce_stub_result(SCE_OK);
 }
 
-SceUID sceKernelCreateRWLock(const char *name, SceUInt32 attr,
-                             const SceKernelRWLockOptParam *options)
-{
-    (void)options;
-    pte_sce_stub.last_name = name;
-    pte_sce_stub.last_attr = attr;
-    return (SceUID)pte_sce_stub_result(pte_sce_stub.next_uid);
-}
-
-int sceKernelDeleteRWLock(SceUID rwlock)
-{
-    pte_sce_stub.last_uid = rwlock;
-    return pte_sce_stub_result(SCE_OK);
-}
-
-int sceKernelLockReadRWLock(SceUID rwlock, SceUInt *timeout)
-{
-    pte_sce_stub.last_uid = rwlock;
-    if (timeout != NULL && *timeout > 0U)
-        --*timeout;
-    return pte_sce_stub_result(SCE_OK);
-}
-
-int sceKernelLockWriteRWLock(SceUID rwlock, SceUInt *timeout)
-{
-    return sceKernelLockReadRWLock(rwlock, timeout);
-}
-
-int sceKernelTryLockReadRWLock(SceUID rwlock)
-{
-    pte_sce_stub.last_uid = rwlock;
-    return pte_sce_stub_result(SCE_OK);
-}
-
-int sceKernelTryLockWriteRWLock(SceUID rwlock)
-{
-    return sceKernelTryLockReadRWLock(rwlock);
-}
-
-int sceKernelUnlockReadRWLock(SceUID rwlock)
-{
-    pte_sce_stub.last_uid = rwlock;
-    return pte_sce_stub_result(SCE_OK);
-}
-
-int sceKernelUnlockWriteRWLock(SceUID rwlock)
-{
-    return sceKernelUnlockReadRWLock(rwlock);
-}
-
-int sceKernelGetRWLockInfo(SceUID rwlock, SceKernelRWLockInfo *info)
-{
-    int result = pte_sce_stub_result(SCE_OK);
-
-    pte_sce_stub.last_uid = rwlock;
-    if (result >= 0 && info != NULL)
-        *info = pte_sce_stub.rwlock_info;
-    return result;
-}
-
 SceUInt64 sceKernelGetProcessTimeWide(void)
 {
     return pte_sce_stub.process_time_us;
@@ -321,9 +263,19 @@ int clock_gettime(clockid_t clock_id, struct timespec *time_value)
     return pte_sce_stub.clock_result;
 }
 
+int vitasdk_delete_thread_reent(SceUID thread)
+{
+    pte_sce_stub.reent_deletions += thread == 0;
+    return 1;
+}
+
 void *vitasdk_get_pthread_data(SceUID thread)
 {
     pte_sce_stub.pthread_slot_thread = thread;
+    if (pte_sce_stub.missing_pthread_data != 0U) {
+        --pte_sce_stub.missing_pthread_data;
+        return (void *)(intptr_t)-4;
+    }
     if (pte_sce_stub.provide_pthread_slot == 0)
         return NULL;
     return &pte_sce_stub.pthread_slot;

@@ -22,7 +22,7 @@ _Static_assert(PTHREAD_CREATE_DETACHED == 0, "detach state ABI");
 _Static_assert(PTHREAD_CREATE_JOINABLE == 1, "detach state ABI");
 _Static_assert(PTHREAD_BARRIER_SERIAL_THREAD == -1, "barrier ABI");
 _Static_assert(PTHREAD_STACK_MIN == 32 * 1024, "stack ABI");
-_Static_assert(CPU_SETSIZE == 3, "Vita user CPU count");
+_Static_assert(CPU_SETSIZE == 32, "CPU set size");
 _Static_assert(SEM_VALUE_MAX == 32767, "semaphore limit ABI");
 _Static_assert(SCHED_OTHER == 0, "scheduler ABI");
 _Static_assert(SCHED_FIFO == 1, "scheduler ABI");
@@ -110,8 +110,18 @@ int pte_abi_header_c(void)
     int (*f_once)(pthread_once_t *, void (*)(void)) = pthread_once;
     int (*f_setsched)(pthread_t, int, const struct sched_param *) =
         pthread_setschedparam;
+    int (*f_setprio)(pthread_t, int) = pthread_setschedprio;
     int (*f_getsched)(pthread_t, int *, struct sched_param *) =
         pthread_getschedparam;
+    int (*f_attr_setaffinity)(pthread_attr_t *, size_t, const cpu_set_t *) =
+        pthread_attr_setaffinity_np;
+    int (*f_attr_getaffinity)(const pthread_attr_t *, size_t, cpu_set_t *) =
+        pthread_attr_getaffinity_np;
+    int (*f_getattr)(pthread_t, pthread_attr_t *) = pthread_getattr_np;
+    int (*f_setname)(pthread_t, const char *) = pthread_setname_np;
+    int (*f_getname)(pthread_t, char *, size_t) = pthread_getname_np;
+    int (*f_cond_clockwait)(pthread_cond_t *, pthread_mutex_t *, clockid_t,
+                            const struct timespec *) = pthread_cond_clockwait;
     int (*f_setaffinity)(pthread_t, size_t, const cpu_set_t *) =
         pthread_setaffinity_np;
     int (*f_getaffinity)(pthread_t, size_t, cpu_set_t *) =
@@ -217,7 +227,7 @@ int pte_abi_header_c(void)
     int (*f_sem_timedwait)(sem_t *, const struct timespec *) = sem_timedwait;
     int (*f_sem_post)(sem_t *) = sem_post;
     int (*f_sem_post_multiple)(sem_t *, int) = sem_post_multiple;
-    int (*f_sem_open)(const char *, int, mode_t, unsigned int) = sem_open;
+    sem_t *(*f_sem_open)(const char *, int, ...) = sem_open;
     int (*f_sem_close)(sem_t *) = sem_close;
     int (*f_sem_unlink)(const char *) = sem_unlink;
     int (*f_sem_getvalue)(sem_t *, int *) = sem_getvalue;
@@ -226,6 +236,13 @@ int pte_abi_header_c(void)
     int (*f_sched_max)(int) = sched_get_priority_max;
     int (*f_sched_set)(pid_t, int) = sched_setscheduler;
     int (*f_sched_get)(pid_t) = sched_getscheduler;
+    int (*f_sched_cpucount)(const cpu_set_t *) = __sched_cpucount;
+    void (*f_terminate)(void) = pthread_terminate;
+    void *(*f_timechange)(void *) = pthread_timechange_handler_np;
+    /* Programs get these from the SDK's pthread.h without asking. */
+    jmp_buf from_setjmp;
+    struct timeb from_timeb;
+    int from_limits = INT_MAX;
 
 #define PTE_ABI_USE(name) (void)(name)
     PTE_ABI_USE(f_pthread_init);
@@ -261,7 +278,14 @@ int pte_abi_header_c(void)
     PTE_ABI_USE(f_testcancel);
     PTE_ABI_USE(f_once);
     PTE_ABI_USE(f_setsched);
+    PTE_ABI_USE(f_setprio);
     PTE_ABI_USE(f_getsched);
+    PTE_ABI_USE(f_attr_setaffinity);
+    PTE_ABI_USE(f_attr_getaffinity);
+    PTE_ABI_USE(f_getattr);
+    PTE_ABI_USE(f_setname);
+    PTE_ABI_USE(f_getname);
+    PTE_ABI_USE(f_cond_clockwait);
     PTE_ABI_USE(f_setaffinity);
     PTE_ABI_USE(f_getaffinity);
     PTE_ABI_USE(f_setconcurrency);
@@ -344,6 +368,12 @@ int pte_abi_header_c(void)
     PTE_ABI_USE(f_sched_max);
     PTE_ABI_USE(f_sched_set);
     PTE_ABI_USE(f_sched_get);
+    PTE_ABI_USE(f_sched_cpucount);
+    PTE_ABI_USE(f_terminate);
+    PTE_ABI_USE(f_timechange);
+    PTE_ABI_USE(from_setjmp);
+    PTE_ABI_USE(from_timeb);
+    PTE_ABI_USE(from_limits);
 #undef PTE_ABI_USE
 
     CPU_ZERO(&first_cpu_set);
@@ -353,6 +383,18 @@ int pte_abi_header_c(void)
     if (CPU_COUNT(&first_cpu_set) != 2 ||
         !CPU_ISSET(0, &first_cpu_set) ||
         !CPU_EQUAL(&first_cpu_set, &second_cpu_set))
+        return 1;
+    CPU_SET(3, &first_cpu_set);
+    if (CPU_COUNT(&first_cpu_set) != 3 || !CPU_ISSET(3, &first_cpu_set))
+        return 1;
+    CPU_CLR(3, &first_cpu_set);
+    CPU_SET(1, &second_cpu_set);
+    CPU_AND(&second_cpu_set, &first_cpu_set, &second_cpu_set);
+    if (!CPU_EQUAL(&first_cpu_set, &second_cpu_set))
+        return 1;
+    CPU_XOR(&second_cpu_set, &first_cpu_set, &second_cpu_set);
+    CPU_OR(&second_cpu_set, &second_cpu_set, &first_cpu_set);
+    if (!CPU_EQUAL(&first_cpu_set, &second_cpu_set))
         return 1;
     CPU_CLR(2, &first_cpu_set);
     if (CPU_COUNT(&first_cpu_set) != 1)

@@ -12,10 +12,13 @@ static int timespec_validation_rejects_invalid_values(void)
     const struct timespec negative_seconds = {-1, 0};
     const struct timespec negative_nanoseconds = {0, -1};
     const struct timespec excessive_nanoseconds = {0, 1000000000L};
+    uint64_t converted;
 
     PTE_EXPECT_EQ(pte_timespec_validate(&valid), 0);
     PTE_EXPECT_EQ(pte_timespec_validate(NULL), EINVAL);
-    PTE_EXPECT_EQ(pte_timespec_validate(&negative_seconds), EINVAL);
+    PTE_EXPECT_EQ(pte_timespec_validate(&negative_seconds), 0);
+    PTE_EXPECT_EQ(pte_timespec_to_us_ceil(&negative_seconds, &converted),
+                  EINVAL);
     PTE_EXPECT_EQ(pte_timespec_validate(&negative_nanoseconds), EINVAL);
     PTE_EXPECT_EQ(pte_timespec_validate(&excessive_nanoseconds), EINVAL);
     return 0;
@@ -104,9 +107,6 @@ static int error_mapping_is_operation_specific(void)
     PTE_EXPECT_EQ(pte_map_wait_error(PTE_OS_ERROR_DELETED), EINVAL);
     PTE_EXPECT_EQ(pte_map_wait_error(PTE_OS_ERROR_CANNOT_WAIT), EAGAIN);
 
-    PTE_EXPECT_EQ(pte_map_rwlock_error(PTE_OS_ERROR_BUSY, 1), EBUSY);
-    PTE_EXPECT_EQ(pte_map_rwlock_error(PTE_OS_ERROR_RECURSIVE, 0), EDEADLK);
-    PTE_EXPECT_EQ(pte_map_rwlock_error(PTE_OS_ERROR_NOT_OWNER, 0), EPERM);
     return 0;
 }
 

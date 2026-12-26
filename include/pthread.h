@@ -29,9 +29,12 @@
 #define _POSIX_THREAD_PRIO_PROTECT (-1)
 #endif
 
+/* Programs rely on the SDK's header including <limits.h> and <setjmp.h>. */
 #include <bits/posix_opt.h>
+#include <limits.h>
 #include <pte_types.h>
 #include <sched.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -56,7 +59,9 @@
 #define PTHREAD_DESTRUCTOR_ITERATIONS 4
 #define PTHREAD_KEYS_MAX 128
 #define PTHREAD_STACK_MIN (32 * 1024)
-#define PTHREAD_THREADS_MAX 2019
+/* Guaranteed, as in the SDK.  The kernel stops at 128 for a whole process,
+ * including threads that were not created here. */
+#define PTHREAD_THREADS_MAX 64
 
 #define PTHREAD_CANCEL_ENABLE 0
 #define PTHREAD_CANCEL_DISABLE 1
@@ -157,6 +162,14 @@ int pthread_attr_getinheritsched(const pthread_attr_t *attr,
 int pthread_attr_setinheritsched(pthread_attr_t *attr, int inheritsched);
 int pthread_attr_getscope(const pthread_attr_t *attr, int *scope);
 int pthread_attr_setscope(pthread_attr_t *attr, int scope);
+int pthread_attr_getaffinity_np(const pthread_attr_t *attr, size_t cpusetsize,
+                                cpu_set_t *cpuset);
+int pthread_attr_setaffinity_np(pthread_attr_t *attr, size_t cpusetsize,
+                                const cpu_set_t *cpuset);
+int pthread_getattr_np(pthread_t thread, pthread_attr_t *attr);
+/* At most 15 characters.  Crash dumps do not show this name. */
+int pthread_setname_np(pthread_t thread, const char *name);
+int pthread_getname_np(pthread_t thread, char *name, size_t size);
 
 int pthread_create(pthread_t *thread, const pthread_attr_t *attr,
                    void *(*start_routine)(void *), void *arg);
@@ -175,6 +188,7 @@ int pthread_once(pthread_once_t *once_control, void (*init_routine)(void));
 
 int pthread_setschedparam(pthread_t thread, int policy,
                           const struct sched_param *param);
+int pthread_setschedprio(pthread_t thread, int priority);
 int pthread_getschedparam(pthread_t thread, int *policy,
                           struct sched_param *param);
 int pthread_setaffinity_np(pthread_t thread, size_t cpusetsize,
@@ -232,6 +246,9 @@ int pthread_cond_destroy(pthread_cond_t *cond);
 int pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex);
 int pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex,
                            const struct timespec *absolute);
+int pthread_cond_clockwait(pthread_cond_t *cond, pthread_mutex_t *mutex,
+                           clockid_t clock_id,
+                           const struct timespec *absolute);
 int pthread_cond_signal(pthread_cond_t *cond);
 int pthread_cond_broadcast(pthread_cond_t *cond);
 
@@ -269,6 +286,10 @@ int pthread_barrier_init(pthread_barrier_t *barrier,
                          unsigned int count);
 int pthread_barrier_destroy(pthread_barrier_t *barrier);
 int pthread_barrier_wait(pthread_barrier_t *barrier);
+
+/* From the SDK's header.  Neither has anything to do in this library. */
+void pthread_terminate(void);
+void *pthread_timechange_handler_np(void *arg);
 
 #ifdef __cplusplus
 }

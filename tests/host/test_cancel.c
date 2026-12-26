@@ -104,13 +104,9 @@ static int wait_for_join_claim(pte_pthread_t token, int expected)
 
         if (result != 0)
             return result;
-        result = pte_os_mutex_lock(record->state_mutex, 1, NULL);
-        if (result != PTE_OS_OK) {
-            pte_thread_record_release(record);
-            return EIO;
-        }
+        pte_tiny_lock(&record->lock);
         result = record->join_claimed;
-        (void)pte_os_mutex_unlock(record->state_mutex, 1);
+        pte_tiny_unlock(&record->lock);
         pte_thread_record_release(record);
         if (result == expected)
             return 0;
@@ -240,6 +236,7 @@ static void *race_canceller(void *value)
 static int wake_posted_before_backend_wait_is_preserved(void)
 {
     struct wake_probe probe;
+    struct pte_wakes wakes;
     pte_pthread_t thread;
 
     atomic_init(&probe.ready, 0);
@@ -251,7 +248,10 @@ static int wake_posted_before_backend_wait_is_preserved(void)
                   0);
     PTE_EXPECT_EQ(wait_for_value(&probe.ready, 1), 0);
     PTE_EXPECT_EQ(wait_for_event_pause(), 0);
-    PTE_EXPECT_EQ(pte_park_wake(&probe.waiter, 73), 0);
+    wakes.count = 0U;
+    pte_park_grant(&probe.waiter, 73, &wakes);
+    PTE_EXPECT_EQ(wakes.count, 1U);
+    pte_park_send(&wakes);
     pte_host_release_event_wait();
     PTE_EXPECT_EQ(wait_for_value(&probe.done, 1), 0);
     PTE_EXPECT_EQ(PTE_API(pthread_join)(thread, NULL), 0);

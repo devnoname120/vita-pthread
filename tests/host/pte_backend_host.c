@@ -1,15 +1,25 @@
+#define _GNU_SOURCE
+#define _DARWIN_C_SOURCE
+
 #include "pte_backend.h"
 #include "pte_backend_host_test.h"
+#include "pte_internal.h"
 
 #include <errno.h>
+#include <fenv.h>
 #include <limits.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdatomic.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
+
+/* A Vita program defines the unprefixed variable if it wants to. */
+unsigned int v_pthread_stack_default_user;
 
 enum host_object_kind {
     HOST_OBJECT_THREAD,
@@ -33,6 +43,8 @@ struct host_thread {
     void *argument;
     size_t argument_size;
     size_t stack_size;
+    void *stack_address;
+    uintptr_t stack_base;
     int status;
     int priority;
     int affinity;
@@ -72,12 +84,14 @@ struct host_rwlock {
 };
 
 static pthread_mutex_t host_objects_lock = PTHREAD_MUTEX_INITIALIZER;
+static char host_last_thread_name[32];
 static pthread_mutex_t host_event_wait_hook_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t host_event_wait_hook_condition = PTHREAD_COND_INITIALIZER;
 static struct host_object *host_objects;
 static atomic_int_least32_t host_next_uid = 1;
 static atomic_int host_fail_thread_start;
 static atomic_int host_fail_event_set;
+static atomic_int host_sleepers;
 static atomic_uint host_yield_count;
 static int host_event_wait_hook_armed;
 static int host_event_wait_hook_paused;
@@ -85,6 +99,9 @@ static int host_event_wait_hook_released;
 static _Thread_local struct host_thread *host_current_thread;
 static _Thread_local void *host_thread_cache;
 static _Thread_local int host_exit_status;
+/* Between moving to a provided stack and pte_os_stack_returned.  The console
+ * ends a process whose thread gets this wrong. */
+static _Thread_local int host_on_provided_stack;
 
 static pte_os_uid_t host_allocate_uid(void)
 {
@@ -219,10 +236,51 @@ static void host_thread_cleanup(void *argument)
     host_thread_finish(thread, host_exit_status);
 }
 
-static void *host_thread_main(void *argument)
+/* The lowest address of the calling thread's stack. */
+static void host_find_stack(uintptr_t *base, size_t *size)
+{
+#if defined(__APPLE__)
+    *size = pthread_get_stacksize_np(pthread_self());
+    *base = (uintptr_t)pthread_get_stackaddr_np(pthread_self()) - *size;
+#else
+    pthread_attr_t attributes;
+    void *address = NULL;
+
+    *size = 0U;
+    if (pthread_getattr_np(pthread_self(), &attributes) == 0) {
+        (void)pthread_attr_getstack(&attributes, &address, size);
+        (void)pthread_attr_destroy(&attributes);
+    }
+    *base = (uintptr_t)address;
+#endif
+}
+
+/* macOS gives a new thread the stack of a finished one, and ThreadSanitizer then
+ * reports this frame as shared by the two.  Everything called from here is still
+ * checked. */
+#if defined(__APPLE__) && defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define HOST_OWN_STACK_ONLY __attribute__((no_sanitize("thread")))
+#endif
+#endif
+#ifndef HOST_OWN_STACK_ONLY
+#define HOST_OWN_STACK_ONLY
+#endif
+
+HOST_OWN_STACK_ONLY static void *host_thread_main(void *argument)
 {
     struct host_thread *thread = argument;
+    uintptr_t stack_base;
+    size_t stack_size;
     int status;
+
+    /* The host may round the size up; report the part that was asked for. */
+    host_find_stack(&stack_base, &stack_size);
+    pthread_mutex_lock(&thread->lock);
+    if (stack_size > thread->stack_size)
+        stack_base += stack_size - thread->stack_size;
+    thread->stack_base = stack_base;
+    pthread_mutex_unlock(&thread->lock);
 
     host_current_thread = thread;
     host_exit_status = 0;
@@ -275,12 +333,28 @@ static struct host_thread *host_current_thread_get(void)
     thread->external = 1;
     thread->priority = 160;
     thread->affinity = 7;
+    host_find_stack(&thread->stack_base, &thread->stack_size);
     if (host_register_object(&thread->object, HOST_OBJECT_THREAD) != PTE_OS_OK) {
         host_thread_destroy(thread);
         return NULL;
     }
     host_current_thread = thread;
     return thread;
+}
+
+/* Like the kernel, which refuses core 3 to games unless a plugin steps in. */
+static atomic_int host_system_core_allowed;
+
+void pte_host_allow_system_core(int allowed)
+{
+    atomic_store(&host_system_core_allowed, allowed);
+}
+
+static int host_affinity_allowed(int affinity)
+{
+    return (affinity & ~(atomic_load(&host_system_core_allowed) != 0
+                             ? PTE_OS_AFFINITY_ALL
+                             : PTE_OS_AFFINITY_USER)) == 0;
 }
 
 pte_os_uid_t pte_os_thread_create(const char *name,
@@ -293,15 +367,17 @@ pte_os_uid_t pte_os_thread_create(const char *name,
     struct host_thread *thread;
     int result;
 
-    (void)name;
     (void)attr;
-    if (entry == NULL)
+    if (entry == NULL || name == NULL)
         return PTE_OS_ERROR_INVALID;
+    pthread_mutex_lock(&host_objects_lock);
+    snprintf(host_last_thread_name, sizeof(host_last_thread_name), "%s", name);
+    pthread_mutex_unlock(&host_objects_lock);
     if (priority < 64 || priority > 191)
         return PTE_OS_ERROR_INVALID_PRIORITY;
     if (stack_size < 4096)
         return PTE_OS_ERROR_INVALID_STACK;
-    if (affinity < 0 || affinity > 7)
+    if (affinity < 0 || !host_affinity_allowed(affinity))
         return PTE_OS_ERROR_INVALID_AFFINITY;
 
     thread = calloc(1, sizeof(*thread));
@@ -319,13 +395,119 @@ pte_os_uid_t pte_os_thread_create(const char *name,
     thread->entry = entry;
     thread->priority = priority;
     thread->affinity = affinity;
-    thread->stack_size = stack_size;
+    /* The kernel rounds up to whole pages of 4 KiB. */
+    thread->stack_size = (stack_size + 4095U) & ~(size_t)4095U;
     result = host_register_object(&thread->object, HOST_OBJECT_THREAD);
     if (result != PTE_OS_OK) {
         host_thread_destroy(thread);
         return result;
     }
     return thread->object.uid;
+}
+
+/* Native threads can be given a stack, so there is nothing to switch. */
+int pte_os_thread_provide_stack(pte_os_uid_t thread_id, void *address,
+                                size_t size)
+{
+    struct host_thread *thread = (struct host_thread *)host_find_object(
+        thread_id, HOST_OBJECT_THREAD);
+
+    if (thread == NULL)
+        return PTE_OS_ERROR_NOT_FOUND;
+    pthread_mutex_lock(&thread->lock);
+    thread->stack_address = address;
+    thread->stack_size = size;
+    pthread_mutex_unlock(&thread->lock);
+    return PTE_OS_OK;
+}
+
+/* The rounding mode stands in for the whole state. */
+uint32_t pte_os_fpu_get(void)
+{
+    return (uint32_t)fegetround();
+}
+
+void pte_os_fpu_set(uint32_t state)
+{
+    (void)fesetround((int)state);
+}
+
+#if defined(__aarch64__) && !defined(__SANITIZE_ADDRESS__)
+#define HOST_CAN_SWITCH_STACK 1
+static void *host_switch_stack(void *(*function)(void *), void *argument,
+                               void *top)
+{
+    register void *result __asm__("x0") = argument;
+
+    __asm__ volatile("mov x19, sp\n"
+                     "mov sp, %1\n"
+                     "blr %2\n"
+                     "mov sp, x19\n"
+                     : "+r"(result)
+                     : "r"(top), "r"(function)
+                     : "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9",
+                       "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17",
+                       "x19", "x30", "v0", "v1", "v2", "v3", "v4", "v5", "v6",
+                       "v7", "v16", "v17", "v18", "v19", "v20", "v21", "v22",
+                       "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30",
+                       "v31", "cc", "memory");
+    return result;
+}
+#endif
+
+/* Mostly the thread already runs on that memory; see pte_os_thread_start. */
+void *pte_os_call_on_stack(void *(*function)(void *), void *argument,
+                           void *address, size_t size,
+                           struct pte_os_stack_limits *previous)
+{
+#if defined(HOST_CAN_SWITCH_STACK)
+    uintptr_t here = (uintptr_t)__builtin_frame_address(0);
+#endif
+
+    memset(previous, 0, sizeof(*previous));
+    host_on_provided_stack = 1;
+#if defined(HOST_CAN_SWITCH_STACK)
+    if (here - (uintptr_t)address >= size)
+        return host_switch_stack(
+            function, argument,
+            (void *)(((uintptr_t)address + size) & ~(uintptr_t)15U));
+#else
+    (void)address;
+    (void)size;
+#endif
+    return function(argument);
+}
+
+void pte_os_stack_returned(const struct pte_os_stack_limits *previous)
+{
+    (void)previous;
+    host_on_provided_stack = 0;
+}
+
+/* The C library's functions, as pte_sleep_vita.c provides them. */
+static void host_sleep(uint64_t duration_us)
+{
+    if (pte_cancel_sleep(duration_us) == 0)
+        (void)pte_os_delay_us((uint32_t)duration_us);
+}
+
+unsigned int vsleep(unsigned int seconds)
+{
+    host_sleep((uint64_t)seconds * UINT64_C(1000000));
+    return 0U;
+}
+
+int vusleep(unsigned int microseconds)
+{
+    host_sleep((uint64_t)microseconds);
+    return 0;
+}
+
+void pte_host_last_thread_name(char *name, size_t size)
+{
+    pthread_mutex_lock(&host_objects_lock);
+    snprintf(name, size, "%s", host_last_thread_name);
+    pthread_mutex_unlock(&host_objects_lock);
 }
 
 int pte_os_thread_start(pte_os_uid_t thread_id, size_t args, const void *argp)
@@ -362,9 +544,23 @@ int pte_os_thread_start(pte_os_uid_t thread_id, size_t args, const void *argp)
     pthread_mutex_unlock(&thread->lock);
 
     pthread_attr_init(&attributes);
-    if (thread->stack_size >= (size_t)PTHREAD_STACK_MIN)
+    result = 0;
+    if (thread->stack_address != NULL) {
+        /* Hosts are stricter than the Vita.  Use the whole pages, or another
+         * stack if that is too little for this system. */
+        size_t page = (size_t)sysconf(_SC_PAGESIZE);
+        uintptr_t start = ((uintptr_t)thread->stack_address + page - 1U) &
+                          ~(uintptr_t)(page - 1U);
+        uintptr_t end = ((uintptr_t)thread->stack_address +
+                         thread->stack_size) & ~(uintptr_t)(page - 1U);
+
+        if (end >= start + (size_t)PTHREAD_STACK_MIN)
+            result = pthread_attr_setstack(&attributes, (void *)start,
+                                           end - start);
+    } else if (thread->stack_size >= (size_t)PTHREAD_STACK_MIN)
         pthread_attr_setstacksize(&attributes, thread->stack_size);
-    result = pthread_create(&thread->native, &attributes, host_thread_main, thread);
+    if (result == 0)
+        result = pthread_create(&thread->native, &attributes, host_thread_main, thread);
     pthread_attr_destroy(&attributes);
     if (result != 0) {
         pthread_mutex_lock(&thread->lock);
@@ -435,6 +631,10 @@ _Noreturn void pte_os_thread_exit(int status, int delete_self)
 {
     struct host_thread *thread = host_current_thread_get();
 
+    if (host_on_provided_stack != 0) {
+        (void)fputs("thread ended without pte_os_stack_returned\n", stderr);
+        abort();
+    }
     host_exit_status = status;
     if (thread != NULL)
         thread->self_delete = delete_self != 0;
@@ -466,7 +666,7 @@ int pte_os_thread_get_info(pte_os_uid_t thread_id, struct pte_os_thread_info *in
     pthread_mutex_lock(&thread->lock);
     info->uid = thread->object.uid;
     info->entry = entry_value;
-    info->stack_base = 0;
+    info->stack_base = thread->stack_base;
     info->stack_size = thread->stack_size;
     info->priority = thread->priority;
     info->affinity = thread->affinity;
@@ -510,7 +710,7 @@ int pte_os_thread_change_affinity(pte_os_uid_t thread_id, int affinity)
 
     if (thread == NULL)
         return PTE_OS_ERROR_NOT_FOUND;
-    if (affinity <= 0 || affinity > 7)
+    if (affinity <= 0 || !host_affinity_allowed(affinity))
         return PTE_OS_ERROR_INVALID_AFFINITY;
     pthread_mutex_lock(&thread->lock);
     thread->affinity = affinity;
@@ -634,14 +834,6 @@ int pte_os_mutex_lock(pte_os_uid_t mutex_id, int count, uint32_t *timeout_us)
     return result;
 }
 
-int pte_os_mutex_try_lock(pte_os_uid_t mutex_id, int count)
-{
-    uint32_t timeout = 0;
-    int result = pte_os_mutex_lock(mutex_id, count, &timeout);
-
-    return result == PTE_OS_ERROR_TIMEOUT ? PTE_OS_ERROR_BUSY : result;
-}
-
 int pte_os_mutex_unlock(pte_os_uid_t mutex_id, int count)
 {
     struct host_mutex *mutex = (struct host_mutex *)host_find_object(
@@ -663,23 +855,6 @@ int pte_os_mutex_unlock(pte_os_uid_t mutex_id, int count)
         mutex->owner = 0;
         pthread_cond_broadcast(&mutex->condition);
     }
-    pthread_mutex_unlock(&mutex->lock);
-    return PTE_OS_OK;
-}
-
-int pte_os_mutex_get_info(pte_os_uid_t mutex_id, struct pte_os_mutex_info *info)
-{
-    struct host_mutex *mutex = (struct host_mutex *)host_find_object(
-        mutex_id, HOST_OBJECT_MUTEX);
-
-    if (mutex == NULL)
-        return PTE_OS_ERROR_NOT_FOUND;
-    if (info == NULL)
-        return PTE_OS_ERROR_INVALID;
-    pthread_mutex_lock(&mutex->lock);
-    info->lock_count = mutex->count;
-    info->owner = mutex->owner;
-    info->waiters = mutex->waiters;
     pthread_mutex_unlock(&mutex->lock);
     return PTE_OS_OK;
 }
@@ -820,188 +995,18 @@ int pte_os_event_wait(pte_os_uid_t event_id, uint32_t bits, unsigned mode,
     pthread_mutex_unlock(&host_event_wait_hook_lock);
     pthread_mutex_lock(&event->lock);
     ++event->waiters;
+    atomic_fetch_add_explicit(&host_sleepers, 1, memory_order_release);
     while (!host_event_matches(event, bits, mode)) {
         status = host_condition_wait(&event->condition, &event->lock, timeout_us);
         if (status != PTE_OS_OK)
             break;
     }
+    atomic_fetch_sub_explicit(&host_sleepers, 1, memory_order_release);
     --event->waiters;
     if (status == PTE_OS_OK)
         status = host_event_finish_wait(event, bits, mode, result);
     pthread_mutex_unlock(&event->lock);
     return status;
-}
-
-pte_os_uid_t pte_os_rwlock_create(const char *name, unsigned attr)
-{
-    struct host_rwlock *rwlock;
-    int result;
-
-    (void)name;
-    (void)attr;
-    rwlock = calloc(1, sizeof(*rwlock));
-    if (rwlock == NULL)
-        return PTE_OS_ERROR_NO_MEMORY;
-    if (pthread_mutex_init(&rwlock->lock, NULL) != 0 ||
-        pthread_cond_init(&rwlock->condition, NULL) != 0) {
-        free(rwlock);
-        return PTE_OS_ERROR_NO_MEMORY;
-    }
-    result = host_register_object(&rwlock->object, HOST_OBJECT_RWLOCK);
-    if (result != PTE_OS_OK) {
-        pthread_cond_destroy(&rwlock->condition);
-        pthread_mutex_destroy(&rwlock->lock);
-        free(rwlock);
-        return result;
-    }
-    return rwlock->object.uid;
-}
-
-int pte_os_rwlock_delete(pte_os_uid_t rwlock_id)
-{
-    struct host_rwlock *rwlock = (struct host_rwlock *)host_find_object(
-        rwlock_id, HOST_OBJECT_RWLOCK);
-
-    if (rwlock == NULL)
-        return PTE_OS_ERROR_NOT_FOUND;
-    pthread_mutex_lock(&rwlock->lock);
-    if (rwlock->readers != 0 || rwlock->writer != 0 ||
-        rwlock->read_waiters != 0 || rwlock->write_waiters != 0) {
-        pthread_mutex_unlock(&rwlock->lock);
-        return PTE_OS_ERROR_BUSY;
-    }
-    pthread_mutex_unlock(&rwlock->lock);
-    host_remove_object(&rwlock->object);
-    pthread_cond_destroy(&rwlock->condition);
-    pthread_mutex_destroy(&rwlock->lock);
-    free(rwlock);
-    return PTE_OS_OK;
-}
-
-int pte_os_rwlock_read_lock(pte_os_uid_t rwlock_id, uint32_t *timeout_us)
-{
-    struct host_rwlock *rwlock = (struct host_rwlock *)host_find_object(
-        rwlock_id, HOST_OBJECT_RWLOCK);
-    int status = PTE_OS_OK;
-
-    if (rwlock == NULL)
-        return PTE_OS_ERROR_NOT_FOUND;
-    pthread_mutex_lock(&rwlock->lock);
-    ++rwlock->read_waiters;
-    while (rwlock->writer != 0 || rwlock->write_waiters != 0) {
-        status = host_condition_wait(&rwlock->condition, &rwlock->lock,
-                                     timeout_us);
-        if (status != PTE_OS_OK)
-            break;
-    }
-    --rwlock->read_waiters;
-    if (status == PTE_OS_OK)
-        ++rwlock->readers;
-    pthread_mutex_unlock(&rwlock->lock);
-    return status;
-}
-
-int pte_os_rwlock_write_lock(pte_os_uid_t rwlock_id, uint32_t *timeout_us)
-{
-    struct host_rwlock *rwlock = (struct host_rwlock *)host_find_object(
-        rwlock_id, HOST_OBJECT_RWLOCK);
-    pte_os_uid_t self;
-    int status = PTE_OS_OK;
-
-    if (rwlock == NULL)
-        return PTE_OS_ERROR_NOT_FOUND;
-    self = pte_os_thread_current();
-    pthread_mutex_lock(&rwlock->lock);
-    if (rwlock->writer == self) {
-        pthread_mutex_unlock(&rwlock->lock);
-        return PTE_OS_ERROR_RECURSIVE;
-    }
-    ++rwlock->write_waiters;
-    while (rwlock->writer != 0 || rwlock->readers != 0) {
-        status = host_condition_wait(&rwlock->condition, &rwlock->lock,
-                                     timeout_us);
-        if (status != PTE_OS_OK)
-            break;
-    }
-    --rwlock->write_waiters;
-    if (status == PTE_OS_OK)
-        rwlock->writer = self;
-    pthread_mutex_unlock(&rwlock->lock);
-    return status;
-}
-
-int pte_os_rwlock_try_read_lock(pte_os_uid_t rwlock_id)
-{
-    uint32_t timeout = 0;
-    int result = pte_os_rwlock_read_lock(rwlock_id, &timeout);
-
-    return result == PTE_OS_ERROR_TIMEOUT ? PTE_OS_ERROR_BUSY : result;
-}
-
-int pte_os_rwlock_try_write_lock(pte_os_uid_t rwlock_id)
-{
-    uint32_t timeout = 0;
-    int result = pte_os_rwlock_write_lock(rwlock_id, &timeout);
-
-    return result == PTE_OS_ERROR_TIMEOUT ? PTE_OS_ERROR_BUSY : result;
-}
-
-int pte_os_rwlock_read_unlock(pte_os_uid_t rwlock_id)
-{
-    struct host_rwlock *rwlock = (struct host_rwlock *)host_find_object(
-        rwlock_id, HOST_OBJECT_RWLOCK);
-
-    if (rwlock == NULL)
-        return PTE_OS_ERROR_NOT_FOUND;
-    pthread_mutex_lock(&rwlock->lock);
-    if (rwlock->readers == 0) {
-        pthread_mutex_unlock(&rwlock->lock);
-        return PTE_OS_ERROR_NOT_OWNER;
-    }
-    --rwlock->readers;
-    if (rwlock->readers == 0)
-        pthread_cond_broadcast(&rwlock->condition);
-    pthread_mutex_unlock(&rwlock->lock);
-    return PTE_OS_OK;
-}
-
-int pte_os_rwlock_write_unlock(pte_os_uid_t rwlock_id)
-{
-    struct host_rwlock *rwlock = (struct host_rwlock *)host_find_object(
-        rwlock_id, HOST_OBJECT_RWLOCK);
-    pte_os_uid_t self;
-
-    if (rwlock == NULL)
-        return PTE_OS_ERROR_NOT_FOUND;
-    self = pte_os_thread_current();
-    pthread_mutex_lock(&rwlock->lock);
-    if (rwlock->writer != self) {
-        pthread_mutex_unlock(&rwlock->lock);
-        return PTE_OS_ERROR_NOT_OWNER;
-    }
-    rwlock->writer = 0;
-    pthread_cond_broadcast(&rwlock->condition);
-    pthread_mutex_unlock(&rwlock->lock);
-    return PTE_OS_OK;
-}
-
-int pte_os_rwlock_get_info(pte_os_uid_t rwlock_id,
-                           struct pte_os_rwlock_info *info)
-{
-    struct host_rwlock *rwlock = (struct host_rwlock *)host_find_object(
-        rwlock_id, HOST_OBJECT_RWLOCK);
-
-    if (rwlock == NULL)
-        return PTE_OS_ERROR_NOT_FOUND;
-    if (info == NULL)
-        return PTE_OS_ERROR_INVALID;
-    pthread_mutex_lock(&rwlock->lock);
-    info->lock_count = rwlock->writer != 0 ? 1 : (int)rwlock->readers;
-    info->write_owner = rwlock->writer;
-    info->read_waiters = rwlock->read_waiters;
-    info->write_waiters = rwlock->write_waiters;
-    pthread_mutex_unlock(&rwlock->lock);
-    return PTE_OS_OK;
 }
 
 int pte_os_clock_get(enum pte_os_clock clock_id, pte_os_time_us_t *time_us)
@@ -1025,6 +1030,9 @@ int pte_os_delay_us(uint32_t delay_us)
     struct timespec request;
     struct timespec remaining;
 
+    /* A delay lets lower-priority threads run, as a yield does. */
+    (void)atomic_fetch_add_explicit(&host_yield_count, 1U,
+                                    memory_order_relaxed);
     request.tv_sec = (time_t)(delay_us / UINT32_C(1000000));
     request.tv_nsec = (long)(delay_us % UINT32_C(1000000)) * 1000L;
     while (nanosleep(&request, &remaining) != 0) {
@@ -1050,6 +1058,28 @@ void pte_host_fail_next_thread_start(int error)
 void pte_host_fail_next_event_set(int error)
 {
     atomic_store_explicit(&host_fail_event_set, error, memory_order_release);
+}
+
+int pte_host_event_set_failure_is_armed(void)
+{
+    return atomic_load_explicit(&host_fail_event_set, memory_order_acquire) !=
+           0;
+}
+
+/* A queued thread may still be spinning, and then it is granted without an
+ * event.  Tests that want the event wait for this first. */
+int pte_host_wait_for_sleepers(int count)
+{
+    int attempt;
+
+    for (attempt = 0; attempt < 10000; ++attempt) {
+        if (atomic_load_explicit(&host_sleepers, memory_order_acquire) ==
+            count)
+            return 0;
+        if (pte_os_delay_us(1000U) != PTE_OS_OK)
+            return EIO;
+    }
+    return ETIMEDOUT;
 }
 
 void pte_host_reset_yield_count(void)

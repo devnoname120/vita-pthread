@@ -8,6 +8,8 @@ int test_backend_suite(void);
 int test_barrier_suite(void);
 int test_cancel_suite(void);
 int test_cond_suite(void);
+int test_extensions_suite(void);
+int test_hardening_suite(void);
 int test_mutex_suite(void);
 int test_once_suite(void);
 int test_registry_suite(void);
@@ -40,6 +42,8 @@ static const struct test_suite test_suites[] = {
     {"once", test_once_suite},
     {"tsd", test_tsd_suite},
     {"time", test_time_suite},
+    {"extensions", test_extensions_suite},
+    {"hardening", test_hardening_suite},
     {"stress", test_stress_suite},
 };
 

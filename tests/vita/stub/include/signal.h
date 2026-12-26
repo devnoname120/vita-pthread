@@ -3,8 +3,14 @@
 
 typedef unsigned int sigset_t;
 
-#define SIG_BLOCK 0
-#define SIG_UNBLOCK 1
-#define SIG_SETMASK 2
+#define SIG_SETMASK 0
+#define SIG_BLOCK 1
+#define SIG_UNBLOCK 2
+
+#define SIGKILL 9
+#define SIGSTOP 17
+
+#define sigemptyset(set) (*(set) = 0U, 0)
+#define sigaddset(set, number) (*(set) |= 1U << (unsigned int)(number), 0)
 
 #endif
